@@ -1,4 +1,4 @@
-"""Данные сценария для эксперимента по объединению доставок."""
+"""Scenario data for the courier batching experiment."""
 
 from courier_batching.scenario import (
     Order,

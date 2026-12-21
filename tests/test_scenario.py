@@ -1,4 +1,4 @@
-"""Данные сценария: геометрия в км, время в минутах, воспроизводимый поток."""
+"""Check scenario geometry, travel times and reproducible order streams."""
 
 import math
 
@@ -16,7 +16,7 @@ from courier_batching import (
 
 
 def test_right_triangle_has_hand_checked_km_and_minutes():
-    """3-4-5 км при 0.5 км/мин дают 6, 8 и 10 минут, узел 0 — даркстор."""
+    """At 0.5 km/min, the sides of a 3-4-5 km triangle take 6, 8 and 10 minutes."""
     scenario = make_scenario(
         darkstore_x_km=0.0,
         darkstore_y_km=0.0,
@@ -52,7 +52,7 @@ def test_right_triangle_has_hand_checked_km_and_minutes():
 
 
 def test_matrix_keeps_manual_order_and_offset_darkstore():
-    """Индекс строки — порядок списка, а не сортировка по ID заказа."""
+    """Matrix rows follow input order even when order IDs are unsorted."""
     scenario = make_scenario(
         darkstore_x_km=10.0,
         darkstore_y_km=20.0,
@@ -74,7 +74,7 @@ def test_matrix_keeps_manual_order_and_offset_darkstore():
 
 
 def test_travel_time_keeps_fractional_minutes():
-    """Время в пути — частное км и км/мин, без округления до целой минуты."""
+    """Travel time retains fractional minutes after dividing distance by speed."""
     scenario = make_scenario(
         darkstore_x_km=0.0,
         darkstore_y_km=0.0,
@@ -102,7 +102,7 @@ def test_travel_time_keeps_fractional_minutes():
 
 
 def test_returned_matrix_is_a_copy():
-    """Правка возвращённой матрицы не меняет следующий расчёт."""
+    """Mutating a returned matrix leaves subsequent calculations intact."""
     scenario = make_scenario(
         darkstore_x_km=0.0,
         darkstore_y_km=0.0,
@@ -118,7 +118,7 @@ def test_returned_matrix_is_a_copy():
 
 
 def test_seed_reproduces_frozen_stream_and_a_second_call():
-    """Один seed и те же параметры дают один и тот же поток, вплоть до чисел."""
+    """The same seed and parameters reproduce every value in the reference stream."""
     spec = StreamSpec(
         intensity_per_hour=60.0,
         horizon_min=5.0,
@@ -148,7 +148,7 @@ def test_seed_reproduces_frozen_stream_and_a_second_call():
 
 
 def test_another_seed_changes_the_stream():
-    """Другой seed при тех же параметрах не повторяет поток seed 7."""
+    """Changing only the seed produces a different stream."""
     common = dict(
         intensity_per_hour=60.0,
         horizon_min=5.0,
@@ -172,7 +172,7 @@ def test_another_seed_changes_the_stream():
 
 
 def test_slack_draw_and_darkstore_offset_are_in_the_stream():
-    """Интервал дедлайна берётся из генератора, координаты — вокруг даркстора."""
+    """Sample deadline slack within bounds and center addresses on the dark store."""
     spec = StreamSpec(
         intensity_per_hour=120.0,
         horizon_min=30.0,
@@ -203,7 +203,7 @@ def test_slack_draw_and_darkstore_offset_are_in_the_stream():
 
 
 def test_arrival_at_horizon_is_excluded():
-    """Момент готовности на границе горизонта в поток не входит."""
+    """Exclude orders that become ready exactly at the horizon."""
     common = dict(
         intensity_per_hour=90.0,
         seed=11,
@@ -232,7 +232,7 @@ def test_arrival_at_horizon_is_excluded():
 
 
 def test_zero_intensity_or_horizon_yields_no_orders():
-    """Нулевая интенсивность и нулевой горизонт оставляют только даркстор."""
+    """Zero intensity or duration leaves only the dark store."""
     base = dict(
         seed=7,
         area_half_side_km=1.0,
@@ -251,7 +251,7 @@ def test_zero_intensity_or_horizon_yields_no_orders():
 
 
 def test_zero_area_puts_every_address_on_the_darkstore():
-    """Нулевая полусторона квадрата — все адреса в точке даркстора, время 0."""
+    """With zero area, every address coincides with the dark store."""
     scenario = generate_scenario(
         StreamSpec(
             intensity_per_hour=60.0,
@@ -273,7 +273,7 @@ def test_zero_area_puts_every_address_on_the_darkstore():
 
 
 def test_courier_count_and_speed_do_not_change_the_draw():
-    """Курьеры и скорость — параметры сценария, не часть случайного потока."""
+    """Courier count and speed have no effect on the generated orders."""
     common = dict(
         intensity_per_hour=60.0,
         horizon_min=5.0,
@@ -295,7 +295,7 @@ def test_courier_count_and_speed_do_not_change_the_draw():
 
 
 def test_manual_edges_zero_couriers_same_point_and_empty():
-    """Пустой список, ноль курьеров и совпавшие точки дают нулевые плечи."""
+    """Check empty scenarios, zero couriers and zero distances between identical points."""
     empty = make_scenario(
         darkstore_x_km=1.0,
         darkstore_y_km=1.0,

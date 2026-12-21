@@ -1,7 +1,7 @@
 [project]
 name = "courier-batching"
 version = "0.1.0"
-description = "Данные сценария для эксперимента по объединению доставок"
+description = "Scenario data for the courier batching experiment"
 requires-python = ">=3.12"
 dependencies = [
     "numpy>=2.5.5",

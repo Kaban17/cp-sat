@@ -1,15 +1,13 @@
-"""Данные сценария: координаты в километрах, время в минутах.
+"""Courier scenarios with coordinates in kilometers and times in minutes.
 
-Ручной сценарий задаёт даркстор, адреса, готовность, дедлайн, число курьеров
-и постоянную скорость. Синтетический поток — однородный пуассоновский процесс.
-Интенсивность задаётся в заказах в час и переводится в минуты делением на 60.
-Один seed передаётся в ``numpy.random.default_rng`` и определяет весь поток.
+Manual scenarios specify the dark store, delivery locations, ready times,
+deadlines, courier count and constant speed. Synthetic orders follow a
+homogeneous Poisson process with a rate in orders per hour.
 
-Порядок случайных вызовов для каждого принятого заказа: экспоненциальная
-пауза, затем равномерные x и y. Если интервал дедлайна не вырожден, после
-координат берётся равномерный запас минут. Заказ с готовностью ровно на
-горизонте не входит в поток. Узел 0 матриц — даркстор, дальше заказы в
-заданном порядке.
+A single seed drives numpy.random.default_rng. Each arrival draws an
+exponential interval, then uniform x and y coordinates and, for variable
+deadlines, uniform slack. The arrival horizon is exclusive. Matrix index
+zero represents the dark store. Orders follow in input order.
 """
 
 from __future__ import annotations
@@ -25,22 +23,22 @@ MINUTES_PER_HOUR = 60.0
 
 def _as_int(name: str, value: object) -> int:
     if type(value) is not int:
-        raise TypeError(f"{name} должен быть int")
+        raise TypeError(f"{name} must be an integer")
     return value
 
 
 def _as_finite(name: str, value: object) -> float:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
-        raise TypeError(f"{name} должен быть числом")
+        raise TypeError(f"{name} must be a number")
     number = float(value)
     if not math.isfinite(number):
-        raise ValueError(f"{name} должен быть конечным")
+        raise ValueError(f"{name} must be finite")
     return number
 
 
 @dataclass(frozen=True, kw_only=True)
 class Order:
-    """Один заказ. Координаты в км, готовность и дедлайн в минутах от t = 0."""
+    """An order with coordinates in kilometers and times in minutes from t = 0."""
 
     order_id: int
     x_km: float
@@ -55,7 +53,7 @@ class Order:
         ready_min = _as_finite("ready_min", self.ready_min)
         deadline_min = _as_finite("deadline_min", self.deadline_min)
         if deadline_min < ready_min:
-            raise ValueError("дедлайн раньше готовности")
+            raise ValueError("deadline_min must be at least ready_min")
         object.__setattr__(self, "order_id", order_id)
         object.__setattr__(self, "x_km", x_km)
         object.__setattr__(self, "y_km", y_km)
@@ -65,7 +63,7 @@ class Order:
 
 @dataclass(frozen=True, kw_only=True)
 class StreamSpec:
-    """Параметры синтетического потока. Интенсивность — заказы в час."""
+    """Synthetic order stream parameters with an arrival rate in orders per hour."""
 
     intensity_per_hour: float
     horizon_min: float
@@ -95,21 +93,21 @@ class StreamSpec:
                 "deadline_slack_max_min", self.deadline_slack_max_min
             )
         if seed < 0:
-            raise ValueError("seed не может быть отрицательным")
+            raise ValueError("seed must be nonnegative")
         if intensity_per_hour < 0:
-            raise ValueError("интенсивность не может быть отрицательной")
+            raise ValueError("intensity_per_hour must be nonnegative")
         if horizon_min < 0:
-            raise ValueError("горизонт не может быть отрицательным")
+            raise ValueError("horizon_min must be nonnegative")
         if area_half_side_km < 0:
-            raise ValueError("полусторона квадрата не может быть отрицательной")
+            raise ValueError("area_half_side_km must be nonnegative")
         if deadline_slack_min < 0:
-            raise ValueError("запас до дедлайна не может быть отрицательным")
+            raise ValueError("deadline_slack_min must be nonnegative")
         if deadline_slack_max_min is not None and deadline_slack_max_min < deadline_slack_min:
-            raise ValueError("верх интервала дедлайна меньше нижнего")
+            raise ValueError("deadline_slack_max_min must be at least deadline_slack_min")
         if courier_count < 0:
-            raise ValueError("число курьеров не может быть отрицательным")
+            raise ValueError("courier_count must be nonnegative")
         if speed_km_per_min <= 0:
-            raise ValueError("скорость должна быть положительной")
+            raise ValueError("speed_km_per_min must be positive")
         object.__setattr__(self, "intensity_per_hour", intensity_per_hour)
         object.__setattr__(self, "horizon_min", horizon_min)
         object.__setattr__(self, "seed", seed)
@@ -124,7 +122,7 @@ class StreamSpec:
 
 @dataclass(frozen=True, kw_only=True)
 class Scenario:
-    """Один даркстор, список заказов и одинаковые курьеры с общей скоростью."""
+    """One dark store, a sequence of orders and couriers traveling at the same speed."""
 
     darkstore_x_km: float
     darkstore_y_km: float
@@ -139,18 +137,18 @@ class Scenario:
         courier_count = _as_int("courier_count", self.courier_count)
         speed_km_per_min = _as_finite("speed_km_per_min", self.speed_km_per_min)
         if courier_count < 0:
-            raise ValueError("число курьеров не может быть отрицательным")
+            raise ValueError("courier_count must be nonnegative")
         if speed_km_per_min <= 0:
-            raise ValueError("скорость должна быть положительной")
+            raise ValueError("speed_km_per_min must be positive")
         if self.stream is not None and not isinstance(self.stream, StreamSpec):
-            raise TypeError("stream должен быть StreamSpec или None")
+            raise TypeError("stream must be a StreamSpec or None")
         orders: list[Order] = []
         seen_ids: set[int] = set()
         for order in self.orders:
             if not isinstance(order, Order):
-                raise TypeError("заказ должен быть Order")
+                raise TypeError("each order must be an Order instance")
             if order.order_id in seen_ids:
-                raise ValueError(f"повторяющийся order_id {order.order_id}")
+                raise ValueError(f"duplicate order_id {order.order_id}")
             seen_ids.add(order.order_id)
             orders.append(order)
         object.__setattr__(self, "darkstore_x_km", darkstore_x_km)
@@ -168,7 +166,7 @@ def make_scenario(
     courier_count: int,
     speed_km_per_min: float,
 ) -> Scenario:
-    """Собрать сценарий из ручных координат и времён. ``stream`` остаётся None."""
+    """Build a scenario from explicit locations and times, leaving stream unset."""
 
     return Scenario(
         darkstore_x_km=darkstore_x_km,
@@ -181,10 +179,10 @@ def make_scenario(
 
 
 def generate_scenario(spec: StreamSpec) -> Scenario:
-    """Построить поток по спецификации. Повторный вызов с тем же spec совпадает."""
+    """Generate a reproducible order stream from the supplied specification."""
 
     if not isinstance(spec, StreamSpec):
-        raise TypeError("spec должен быть StreamSpec")
+        raise TypeError("spec must be a StreamSpec")
     return Scenario(
         darkstore_x_km=spec.darkstore_x_km,
         darkstore_y_km=spec.darkstore_y_km,
@@ -196,20 +194,20 @@ def generate_scenario(spec: StreamSpec) -> Scenario:
 
 
 def distance_matrix_km(scenario: Scenario) -> np.ndarray:
-    """Евклидовы расстояния, км. Строка 0 — даркстор, далее заказы сценария."""
+    """Return Euclidean distances in kilometers with the dark store at index zero."""
 
     if not isinstance(scenario, Scenario):
-        raise TypeError("scenario должен быть Scenario")
+        raise TypeError("scenario must be a Scenario")
     xy_km = _location_xy_km(scenario)
     delta_km = xy_km[:, None, :] - xy_km[None, :, :]
     return np.hypot(delta_km[..., 0], delta_km[..., 1])
 
 
 def travel_time_matrix_min(scenario: Scenario) -> np.ndarray:
-    """Время в пути, минуты: расстояние в км / скорость в км/мин. Дробное сохраняется."""
+    """Return travel times in minutes, preserving fractional values."""
 
     if not isinstance(scenario, Scenario):
-        raise TypeError("scenario должен быть Scenario")
+        raise TypeError("scenario must be a Scenario")
     return distance_matrix_km(scenario) / scenario.speed_km_per_min
 
 
