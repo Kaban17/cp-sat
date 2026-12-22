@@ -1,4 +1,4 @@
-"""Scenario data for the courier batching experiment."""
+"""Courier batching scenarios and the minute-by-minute dispatch loop."""
 
 from courier_batching.scenario import (
     Order,
@@ -9,13 +9,29 @@ from courier_batching.scenario import (
     make_scenario,
     travel_time_matrix_min,
 )
+from courier_batching.simulation import (
+    Assignment,
+    DispatchView,
+    SimulationError,
+    SimulationResult,
+    Stop,
+    Trip,
+    simulate,
+)
 
 __all__ = [
+    "Assignment",
+    "DispatchView",
     "Order",
     "Scenario",
+    "SimulationError",
+    "SimulationResult",
+    "Stop",
     "StreamSpec",
+    "Trip",
     "distance_matrix_km",
     "generate_scenario",
     "make_scenario",
+    "simulate",
     "travel_time_matrix_min",
 ]
