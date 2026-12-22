@@ -21,6 +21,7 @@ extra minute. Pass ``max_time_min`` to allow a longer deliberate wait.
 from __future__ import annotations
 
 import math
+import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
@@ -86,10 +87,50 @@ class Trip:
 
 
 @dataclass(frozen=True, kw_only=True)
+class Delivery:
+    """An order's readiness, deadline and delivery time in minutes."""
+
+    order_id: int
+    ready_min: float
+    deadline_min: float
+    delivery_min: float
+
+
+@dataclass(frozen=True, kw_only=True)
+class DecisionTiming:
+    """Dispatcher computation at a decision tick, in seconds."""
+
+    time_min: float
+    computation_sec: float
+
+
+@dataclass(frozen=True, kw_only=True)
 class SimulationResult:
     """Trips in the order the dispatcher committed them."""
 
     trips: tuple[Trip, ...]
+    deliveries: tuple[Delivery, ...] = ()
+    decision_timings: tuple[DecisionTiming, ...] = ()
+    trip_distances_km: tuple[float, ...] = ()
+
+    @property
+    def late_delivery_rate(self) -> float:
+        return (sum(d.delivery_min > d.deadline_min for d in self.deliveries)
+                / len(self.deliveries) if self.deliveries else 0.0)
+
+    @property
+    def mean_ready_to_delivery_min(self) -> float:
+        return (sum(d.delivery_min - d.ready_min for d in self.deliveries)
+                / len(self.deliveries) if self.deliveries else 0.0)
+
+    @property
+    def km_per_delivered_order(self) -> float:
+        return sum(self.trip_distances_km) / len(self.deliveries) if self.deliveries else 0.0
+
+    @property
+    def mean_computation_sec(self) -> float:
+        return (sum(t.computation_sec for t in self.decision_timings)
+                / len(self.decision_timings) if self.decision_timings else 0.0)
 
     @property
     def end_min(self) -> float:
@@ -135,6 +176,7 @@ def simulate(
         for courier_id in range(1, scenario.courier_count + 1)
     ]
     trips: list[Trip] = []
+    timings: list[DecisionTiming] = []
     tick = 0
     while unassigned:
         time_min = float(tick)
@@ -148,8 +190,11 @@ def simulate(
                 ready_orders=ready_orders,
                 available_courier_ids=available,
             )
+            started = time.monotonic()
+            assignments = _assignments_from_dispatcher(dispatcher, view)
+            timings.append(DecisionTiming(time_min=time_min, computation_sec=time.monotonic() - started))
             _commit_assignments(
-                _assignments_from_dispatcher(dispatcher, view),
+                assignments,
                 view,
                 travel,
                 index_by_id,
@@ -162,7 +207,18 @@ def simulate(
             tick = math.ceil(min(courier.free_at_min for courier in couriers))
         else:
             tick = math.ceil(min(order.ready_min for order in unassigned.values()))
-    return SimulationResult(trips=tuple(trips))
+    orders_by_id = {order.order_id: order for order in scenario.orders}
+    deliveries = tuple(
+        Delivery(order_id=stop.order_id, ready_min=orders_by_id[stop.order_id].ready_min,
+                 deadline_min=orders_by_id[stop.order_id].deadline_min,
+                 delivery_min=stop.arrival_min)
+        for trip in trips for stop in trip.stops
+    )
+    return SimulationResult(
+        trips=tuple(trips), deliveries=deliveries, decision_timings=tuple(timings),
+        trip_distances_km=tuple((trip.return_min - trip.depart_min) * scenario.speed_km_per_min
+                                for trip in trips),
+    )
 
 
 def _time_limit(scenario: Scenario, travel: ndarray, max_time_min: float | None) -> float:

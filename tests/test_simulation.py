@@ -525,3 +525,34 @@ def _trip(
         ),
         return_min=return_min,
     )
+
+
+def test_metrics_include_waits_returns_and_exact_deadlines(monkeypatch):
+    clock = iter((0.0, 0.1, 1.0, 1.3))
+    monkeypatch.setattr("courier_batching.simulation.time.monotonic", lambda: next(clock))
+    scenario = make_scenario(
+        darkstore_x_km=0, darkstore_y_km=0,
+        orders=(
+            Order(order_id=1, x_km=3, y_km=0, ready_min=0, deadline_min=7),
+            Order(order_id=2, x_km=0, y_km=4, ready_min=0, deadline_min=16),
+        ), courier_count=1, speed_km_per_min=0.5,
+    )
+    result = simulate(scenario, lambda view: () if view.time_min == 0 else _pair(view, (1, 2)))
+    assert [(d.ready_min, d.deadline_min, d.delivery_min) for d in result.deliveries] == [
+        (0, 7, 7), (0, 16, 17),
+    ]
+    assert result.late_delivery_rate == 0.5
+    assert result.mean_ready_to_delivery_min == 12
+    assert result.trip_distances_km == (12,)
+    assert result.km_per_delivered_order == 6
+    assert [t.time_min for t in result.decision_timings] == [0, 1]
+    assert result.mean_computation_sec == pytest.approx(0.2)
+
+
+def test_empty_metrics_are_zero():
+    scenario = make_scenario(darkstore_x_km=0, darkstore_y_km=0, orders=(),
+                             courier_count=0, speed_km_per_min=1)
+    result = simulate(scenario, lambda view: ())
+    assert result.deliveries == result.decision_timings == result.trip_distances_km == ()
+    assert result.late_delivery_rate == result.mean_ready_to_delivery_min == 0
+    assert result.km_per_delivered_order == result.mean_computation_sec == 0

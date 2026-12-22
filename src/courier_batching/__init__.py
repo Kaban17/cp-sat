@@ -12,6 +12,8 @@ from courier_batching.scenario import (
 from courier_batching.simulation import (
     Assignment,
     DispatchView,
+    Delivery,
+    DecisionTiming,
     SimulationError,
     SimulationResult,
     Stop,
@@ -22,6 +24,8 @@ from courier_batching.simulation import (
 __all__ = [
     "Assignment",
     "DispatchView",
+    "Delivery",
+    "DecisionTiming",
     "Order",
     "Scenario",
     "SimulationError",
