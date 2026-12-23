@@ -1,7 +1,14 @@
 """Courier batching scenarios and the minute-by-minute dispatch loop."""
 
+from courier_batching.costs import (
+    COST_SCALE,
+    CostWeights,
+    DispatchCosts,
+    RouteCandidate,
+    make_dispatch_costs,
+)
 from courier_batching.greedy import greedy_dispatch
-from courier_batching.hungarian import CostWeights, hungarian, make_hungarian_dispatcher
+from courier_batching.hungarian import hungarian, make_hungarian_dispatcher
 from courier_batching.scenario import (
     Order,
     Scenario,
@@ -25,8 +32,12 @@ from courier_batching.simulation import (
 
 __all__ = [
     "Assignment",
+    "COST_SCALE",
     "CostWeights",
+    "DispatchCosts",
+    "RouteCandidate",
     "hungarian",
+    "make_dispatch_costs",
     "make_hungarian_dispatcher",
     "DispatchView",
     "Delivery",
