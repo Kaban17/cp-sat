@@ -1,13 +1,14 @@
-"""Minimum-cost single-order dispatch with explicit waiting and idle choices.
+"""Minimum-cost single-order dispatch with waiting and idle choices.
 
-Costs are integer thousandths of weighted kilometers/minutes. Waiting includes unavoidable direct lateness, an age-dependent trip cost,
-and age and deadline pressure. This prevents overdue orders from being deferred indefinitely. The
-positive default age weight dispatches ready orders within one decision tick
-when a courier is free, compatible with the simulator's default limit.
+Waiting costs include projected lateness after one more minute in the queue.
+The distance portion grows from zero to the full round-trip cost over the
+first minute. After that, the default age penalty makes dispatch cheaper
+than waiting whenever a spare courier is available.
 """
 
-from dataclasses import dataclass
 import math
+from collections.abc import Callable
+from dataclasses import dataclass
 
 from courier_batching.scenario import Scenario
 from courier_batching.simulation import Assignment, DispatchView
@@ -17,7 +18,7 @@ from courier_batching.simulation import Assignment, DispatchView
 class CostWeights:
     """Integer weights per round-trip km, late minute, and waiting minute.
 
-    Deadline pressure is max(0, 1 - remaining minutes until direct arrival),
+    Deadline pressure is projected lateness for departure at the next tick,
     in minutes. Waiting age is measured from readiness. At least one of the
     waiting weights must be positive to ensure eventual dispatch.
     """
@@ -87,7 +88,9 @@ def hungarian(costs: list[list[int]]) -> tuple[int, ...]:
     return tuple(result)
 
 
-def make_hungarian_dispatcher(scenario: Scenario, *, weights: CostWeights = CostWeights()):
+def make_hungarian_dispatcher(
+    scenario: Scenario, *, weights: CostWeights = CostWeights()
+) -> Callable[[DispatchView], tuple[Assignment, ...]]:
     """Bind a dispatcher to a scenario for use with ``simulate``.
 
     Each order has a waiting row and each courier an idle column. Real courier
@@ -101,26 +104,42 @@ def make_hungarian_dispatcher(scenario: Scenario, *, weights: CostWeights = Cost
     orders = {o.order_id: o for o in scenario.orders}
 
     def dispatch(view: DispatchView) -> tuple[Assignment, ...]:
-        m, n = len(view.available_courier_ids), len(view.ready_orders)
-        trip, wait = [], []
+        couriers = view.available_courier_ids
+        if not couriers or not view.ready_orders:
+            return ()
+
+        trip_costs = []
+        wait_costs = []
         for order in view.ready_orders:
             if orders.get(order.order_id) != order:
-                raise ValueError('ready order does not belong to scenario')
-            distance = math.hypot(order.x_km - scenario.darkstore_x_km,
-                                  order.y_km - scenario.darkstore_y_km)
+                raise ValueError("ready order does not belong to scenario")
+            distance = math.hypot(
+                order.x_km - scenario.darkstore_x_km,
+                order.y_km - scenario.darkstore_y_km,
+            )
             arrival = view.time_min + distance / scenario.speed_km_per_min
-            direct = weights.distance * 2 * distance + weights.lateness * max(0, arrival - order.deadline_min)
-            penalty = (weights.waiting_age * max(0, view.time_min - order.ready_min)
-                       + weights.deadline_pressure * max(0, 1 + arrival - order.deadline_min))
-            trip.append(round(1000 * direct))
-            deferred = (weights.lateness * max(0, arrival - order.deadline_min)
-                        + weights.distance * 2 * distance * min(1, max(0, view.time_min - order.ready_min)))
-            wait.append(round(1000 * deferred) + round(1000 * penalty))
-        matrix = [trip + [0] * m for _ in range(m)]
-        matrix += [wait + [0] * m for _ in range(n)]
+            age = max(0, view.time_min - order.ready_min)
+            distance_cost = weights.distance * 2 * distance
+            late_now = max(0, arrival - order.deadline_min)
+            late_next = max(0, arrival + 1 - order.deadline_min)
+            trip_cost = distance_cost + weights.lateness * late_now
+            wait_cost = (
+                distance_cost * min(1, age)
+                + weights.lateness * late_next
+                + weights.waiting_age * age
+                + weights.deadline_pressure * late_next
+            )
+            trip_costs.append(round(1000 * trip_cost))
+            wait_costs.append(round(1000 * wait_cost))
+
+        idle = [0] * len(couriers)
+        matrix = [trip_costs + idle for _ in couriers]
+        matrix.extend(wait_costs + idle for _ in view.ready_orders)
         columns = hungarian(matrix)
-        return tuple(Assignment(courier_id=view.available_courier_ids[i],
-                                order_ids=(view.ready_orders[j].order_id,))
-                     for i, j in enumerate(columns[:m]) if j < n)
+        return tuple(
+            Assignment(courier_id=courier, order_ids=(view.ready_orders[column].order_id,))
+            for courier, column in zip(couriers, columns)
+            if column < len(view.ready_orders)
+        )
 
     return dispatch

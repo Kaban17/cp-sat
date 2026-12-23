@@ -41,3 +41,21 @@ def test_queue_and_default_limit():
     result = simulate(scenario, make_hungarian_dispatcher(scenario))
     assert {d.order_id for d in result.deliveries} == {1, 2, 3, 4}
     assert all(len(trip.stops) == 1 for trip in result.trips)
+
+
+def test_waiting_cost_includes_lateness_at_next_departure():
+    scenario = make_scenario(
+        darkstore_x_km=0,
+        darkstore_y_km=0,
+        orders=(
+            Order(order_id=1, x_km=2, y_km=0, ready_min=0, deadline_min=2),
+        ),
+        courier_count=1,
+        speed_km_per_min=1,
+    )
+
+    result = simulate(scenario, make_hungarian_dispatcher(scenario))
+
+    assert result.trips[0].depart_min == 0
+    assert result.deliveries[0].delivery_min == 2
+    assert result.late_delivery_rate == 0
