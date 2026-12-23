@@ -1,6 +1,7 @@
 """Courier batching scenarios and the minute-by-minute dispatch loop."""
 
 from courier_batching.greedy import greedy_dispatch
+from courier_batching.hungarian import CostWeights, hungarian, make_hungarian_dispatcher
 from courier_batching.scenario import (
     Order,
     Scenario,
@@ -24,6 +25,9 @@ from courier_batching.simulation import (
 
 __all__ = [
     "Assignment",
+    "CostWeights",
+    "hungarian",
+    "make_hungarian_dispatcher",
     "DispatchView",
     "Delivery",
     "DecisionTiming",
