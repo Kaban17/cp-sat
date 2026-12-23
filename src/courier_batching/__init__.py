@@ -1,4 +1,4 @@
-"""Courier batching scenarios and the minute-by-minute dispatch loop."""
+"""Courier batching scenarios, load-level grids and the dispatch loop."""
 
 from courier_batching.costs import (
     COST_SCALE,
@@ -15,6 +15,15 @@ from courier_batching.cp_sat import (
 )
 from courier_batching.greedy import greedy_dispatch
 from courier_batching.hungarian import hungarian, make_hungarian_dispatcher
+from courier_batching.load import (
+    CONFIGURATION_NAMES,
+    BoundConfiguration,
+    LoadCase,
+    LoadGrid,
+    LoadLevel,
+    default_load_grid,
+    single_trip_capacity_per_hour,
+)
 from courier_batching.scenario import (
     Order,
     Scenario,
@@ -38,6 +47,8 @@ from courier_batching.simulation import (
 
 __all__ = [
     "Assignment",
+    "BoundConfiguration",
+    "CONFIGURATION_NAMES",
     "COST_SCALE",
     "DEFAULT_TIME_LIMIT_SEC",
     "CostWeights",
@@ -51,6 +62,9 @@ __all__ = [
     "make_hungarian_dispatcher",
     "DispatchView",
     "Delivery",
+    "LoadCase",
+    "LoadGrid",
+    "LoadLevel",
     "DecisionTiming",
     "Order",
     "Scenario",
@@ -59,10 +73,12 @@ __all__ = [
     "Stop",
     "StreamSpec",
     "Trip",
+    "default_load_grid",
     "distance_matrix_km",
     "generate_scenario",
     "greedy_dispatch",
     "make_scenario",
     "simulate",
+    "single_trip_capacity_per_hour",
     "travel_time_matrix_min",
 ]
