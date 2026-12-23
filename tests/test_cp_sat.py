@@ -139,6 +139,27 @@ def test_simulation_delivers_every_order_and_can_batch():
     assert all(len(trip.stops) == 1 for trip in single_result.trips)
 
 
+def test_feasible_incumbent_is_kept(monkeypatch):
+    # Keep a real solution but simulate a stop before the optimality proof.
+    solve = cp_model.CpSolver.solve
+
+    def stop_after_solution(self, model):
+        assert solve(self, model) == cp_model.OPTIMAL
+        return cp_model.FEASIBLE
+
+    monkeypatch.setattr(cp_model.CpSolver, "solve", stop_after_solution)
+    scenario = _nearby()
+    dispatch = make_cp_sat_dispatcher(scenario)
+    assignments = dispatch(_view(scenario, time_min=1.0, courier_ids=(1, 2)))
+
+    assert len(assignments) == 1
+    assert set(assignments[0].order_ids) == {1, 2}
+    decision = dispatch.decisions[-1]
+    assert decision.status_name == "FEASIBLE"
+    assert decision.objective == 2400
+    assert not decision.fallback
+
+
 def test_time_limit_without_a_solution_uses_greedy(caplog):
     scenario = _nearby(courier_count=1)
     view = _view(scenario, time_min=1.0, courier_ids=(1,))

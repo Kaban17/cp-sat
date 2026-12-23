@@ -96,7 +96,7 @@ class CpSatDispatcher:
 
         if status in (cp_model.OPTIMAL, cp_model.FEASIBLE):
             selected, objective = _read_solution(
-                solver, chosen, candidates, waiting_costs, view, routes_by_order
+                solver, chosen, candidates, waiting_costs, view
             )
             _check_reported_objective(solver.objective_value, objective)
             assignments = tuple(
@@ -224,7 +224,7 @@ def _build_model(view, candidates, waiting_costs, routes_by_order):
     return model, chosen
 
 
-def _read_solution(solver, chosen, candidates, waiting_costs, view, routes_by_order):
+def _read_solution(solver, chosen, candidates, waiting_costs, view):
     selected = []
     covered: set[int] = set()
     for var, candidate in zip(chosen, candidates, strict=True):
@@ -241,11 +241,6 @@ def _read_solution(solver, chosen, candidates, waiting_costs, view, routes_by_or
         selected.append(candidate)
     if len(selected) > len(view.available_courier_ids):
         raise RuntimeError('CP-SAT selected more routes than free couriers')
-
-    for order_id, indexes in routes_by_order.items():
-        used = sum(solver.value(chosen[index]) for index in indexes)
-        if used > 1:
-            raise RuntimeError(f'CP-SAT assigned order {order_id} more than once')
 
     objective = sum(candidate.cost for candidate in selected)
     for order, wait in zip(view.ready_orders, waiting_costs, strict=True):
