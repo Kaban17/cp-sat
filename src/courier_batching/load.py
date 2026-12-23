@@ -8,13 +8,10 @@ or generating orders does not allocate travel matrices. A matrix appears
 when a cost-based dispatcher is bound, and only for that scenario.
 
 The default sweep uses four couriers on a 4 km square at 0.5 km per minute,
-which is 30 km/h with no service dwell. A uniform drop is at expected
-distance ``side * (sqrt(2) + ln(1 + sqrt(2))) / 6`` from the store. A
-single-stop trip travels that distance out and back. For these defaults the
-mean round trip is about 6.12 minutes, so one courier finishes about 9.80
-orders per hour and the fleet finishes about 39.2. That figure is a fluid
-ceiling: it ignores queueing, the longer corner trip (about 11.3 minutes)
-and any gain from pairing. Rates of 20 and 30 orders per hour sit below it.
+which is 30 km/h with no service dwell. The mean round trip takes 6.12
+minutes. A courier can depart again only on an integer minute, so the mean
+dispatch interval under continuous demand is about 6.62 minutes. That gives
+about 36.3 single deliveries per hour across the fleet. Rates of 20 and 30 orders per hour sit below it.
 Rates of 40, 50 and 60 sit above it. Every order is due 30 minutes after it
 is ready, which covers the corner trip and a short queue. The horizon is 60
 minutes, so the expected order count equals the hourly rate. Seeds are 1, 2
@@ -23,9 +20,10 @@ and 3.
 
 from __future__ import annotations
 
-import math
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
+
+import numpy as np
 
 from courier_batching.costs import CostWeights
 from courier_batching.cp_sat import DEFAULT_TIME_LIMIT_SEC, make_cp_sat_dispatcher
@@ -41,9 +39,6 @@ from courier_batching.scenario import (
 )
 from courier_batching.simulation import Assignment, DispatchView
 
-# Mean distance from the center of a square to a uniform point, divided by the side.
-_MEAN_CENTER_DISTANCE_PER_SIDE = (math.sqrt(2.0) + math.log1p(math.sqrt(2.0))) / 6.0
-
 CONFIGURATION_NAMES = ("greedy", "hungarian", "cp_sat_singles", "cp_sat_pairs")
 
 Dispatcher = Callable[[DispatchView], Sequence[Assignment]]
@@ -55,12 +50,11 @@ def single_trip_capacity_per_hour(
     speed_km_per_min: float,
     courier_count: int,
 ) -> float:
-    """Return the fleet's mean single-stop throughput in orders per hour.
+    """Estimate throughput with a full queue and immediate dispatch at each tick.
 
-    Each courier rides the expected center-to-drop distance and the same
-    distance back, then starts another trip. Zero couriers have no capacity.
-    A zero-area square with a positive fleet has no travel, so the capacity
-    is infinite. The result is not a calibrated service level.
+    Approximate the uniform distribution with a midpoint grid over one
+    quadrant. Round each trip up to its next dispatch tick before averaging.
+    Even a zero-length trip uses one tick.
     """
 
     area_km = _as_finite("area_half_side_km", area_half_side_km)
@@ -74,12 +68,11 @@ def single_trip_capacity_per_hour(
         raise ValueError("courier_count must be nonnegative")
     if couriers == 0:
         return 0.0
-    if area_km == 0.0:
-        return math.inf
-    side_km = 2.0 * area_km
-    mean_round_trip_km = 2.0 * _MEAN_CENTER_DISTANCE_PER_SIDE * side_km
-    minutes_per_trip = mean_round_trip_km / speed
-    return couriers * (MINUTES_PER_HOUR / minutes_per_trip)
+    resolution = 512
+    offsets = (np.arange(resolution) + 0.5) * (area_km / resolution)
+    round_trip_min = 2 * np.hypot(offsets[:, None], offsets) / speed
+    ticks_per_trip = np.maximum(1, np.ceil(round_trip_min))
+    return couriers * MINUTES_PER_HOUR / float(ticks_per_trip.mean())
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -120,43 +113,15 @@ class LoadGrid:
     darkstore_y_km: float = 0.0
 
     def __post_init__(self) -> None:
-        levels = _levels(self.levels)
-        seeds = _seeds(self.seeds)
-        courier_count = _as_int("courier_count", self.courier_count)
-        horizon_min = _as_finite("horizon_min", self.horizon_min)
-        area_half_side_km = _as_finite("area_half_side_km", self.area_half_side_km)
-        speed_km_per_min = _as_finite("speed_km_per_min", self.speed_km_per_min)
-        deadline_slack_min = _as_finite("deadline_slack_min", self.deadline_slack_min)
-        darkstore_x_km = _as_finite("darkstore_x_km", self.darkstore_x_km)
-        darkstore_y_km = _as_finite("darkstore_y_km", self.darkstore_y_km)
-        if self.deadline_slack_max_min is None:
-            deadline_slack_max_min = None
-        else:
-            deadline_slack_max_min = _as_finite(
-                "deadline_slack_max_min", self.deadline_slack_max_min
-            )
-        if courier_count < 1:
+        object.__setattr__(self, "levels", _levels(self.levels))
+        object.__setattr__(self, "seeds", _seeds(self.seeds))
+        # StreamSpec validates the shared inputs. Experiments also require
+        # a nonempty fleet and a positive arrival horizon.
+        spec = self.stream_spec(self.levels[0], self.seeds[0])
+        if spec.courier_count < 1:
             raise ValueError("courier_count must be positive")
-        if horizon_min <= 0:
+        if spec.horizon_min <= 0:
             raise ValueError("horizon_min must be positive")
-        if area_half_side_km < 0:
-            raise ValueError("area_half_side_km must be nonnegative")
-        if speed_km_per_min <= 0:
-            raise ValueError("speed_km_per_min must be positive")
-        if deadline_slack_min < 0:
-            raise ValueError("deadline_slack_min must be nonnegative")
-        if deadline_slack_max_min is not None and deadline_slack_max_min < deadline_slack_min:
-            raise ValueError("deadline_slack_max_min must be at least deadline_slack_min")
-        object.__setattr__(self, "levels", levels)
-        object.__setattr__(self, "seeds", seeds)
-        object.__setattr__(self, "courier_count", courier_count)
-        object.__setattr__(self, "horizon_min", horizon_min)
-        object.__setattr__(self, "area_half_side_km", area_half_side_km)
-        object.__setattr__(self, "speed_km_per_min", speed_km_per_min)
-        object.__setattr__(self, "deadline_slack_min", deadline_slack_min)
-        object.__setattr__(self, "deadline_slack_max_min", deadline_slack_max_min)
-        object.__setattr__(self, "darkstore_x_km", darkstore_x_km)
-        object.__setattr__(self, "darkstore_y_km", darkstore_y_km)
 
     def stream_spec(self, level: LoadLevel, seed: int) -> StreamSpec:
         """Return the stream inputs for one rate and seed, without drawing orders."""
@@ -179,10 +144,8 @@ class LoadGrid:
     def case(self, level: LoadLevel, seed: int) -> LoadCase:
         """Draw one scenario. A second call with the same inputs repeats it."""
 
-        known = self._known_level(level)
-        known_seed = self._known_seed(seed)
-        scenario = generate_scenario(self.stream_spec(known, known_seed))
-        return LoadCase(level=known, seed=known_seed, scenario=scenario)
+        scenario = generate_scenario(self.stream_spec(level, seed))
+        return LoadCase(level=level, seed=seed, scenario=scenario)
 
     def cases(self) -> Iterator[LoadCase]:
         """Yield every rate and seed. Each case owns a newly drawn scenario."""
@@ -291,7 +254,7 @@ class BoundConfiguration:
 def default_load_grid() -> LoadGrid:
     """Return rates 20, 30, 40, 50 and 60 orders per hour on the fixed defaults.
 
-    Single-trip capacity for this fleet is about 39.2 orders per hour.
+    Single-trip capacity for this fleet is about 36.3 orders per hour.
     ``normal`` and ``moderate`` are below that estimate. ``near_capacity``
     is 40, just above it, then ``high`` and ``peak``. Nothing here is calibrated
     to a measured city.

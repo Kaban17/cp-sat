@@ -1,6 +1,6 @@
-"""Load-level grid, shared scenarios and a small four-solver run."""
-
 import math
+
+"""Load-level grid, shared scenarios and a small four-solver run."""
 
 import pytest
 
@@ -20,24 +20,16 @@ from courier_batching import load as load_module
 from courier_batching.cp_sat import CpSatDispatcher
 
 
-def test_single_trip_capacity_matches_the_mean_round_trip():
-    """Four couriers on a 4 km square at 0.5 km/min finish about 39.2 orders per hour."""
-
-    half_side_km = 2.0
-    speed_km_per_min = 0.5
-    courier_count = 4
-    side_km = 2.0 * half_side_km
-    mean_one_way_km = side_km * (math.sqrt(2.0) + math.log1p(math.sqrt(2.0))) / 6.0
-    minutes_per_trip = (2.0 * mean_one_way_km) / speed_km_per_min
-
+def test_single_trip_capacity_accounts_for_minute_ticks():
+    # In a square with half-side 1 and speed 2, trips inside the unit
+    # circle take one tick. The remaining trips take two ticks.
     capacity = single_trip_capacity_per_hour(
-        area_half_side_km=half_side_km,
-        speed_km_per_min=speed_km_per_min,
-        courier_count=courier_count,
+        area_half_side_km=1, speed_km_per_min=2, courier_count=1
     )
-
-    assert capacity == pytest.approx(courier_count * 60.0 / minutes_per_trip)
-    assert 39.0 < capacity < 40.0
+    assert capacity == pytest.approx(60 / (2 - math.pi / 4), abs=0.01)
+    assert single_trip_capacity_per_hour(
+        area_half_side_km=0, speed_km_per_min=2, courier_count=4
+    ) == 240
 
 
 def test_default_rates_span_single_trip_capacity_with_fixed_inputs():
