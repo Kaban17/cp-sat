@@ -1,5 +1,6 @@
 """Courier batching scenarios and the minute-by-minute dispatch loop."""
 
+from courier_batching.greedy import greedy_dispatch
 from courier_batching.scenario import (
     Order,
     Scenario,
@@ -35,6 +36,7 @@ __all__ = [
     "Trip",
     "distance_matrix_km",
     "generate_scenario",
+    "greedy_dispatch",
     "make_scenario",
     "simulate",
     "travel_time_matrix_min",
