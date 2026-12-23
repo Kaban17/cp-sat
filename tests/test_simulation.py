@@ -529,7 +529,7 @@ def _trip(
 
 def test_metrics_include_waits_returns_and_exact_deadlines(monkeypatch):
     clock = iter((0.0, 0.1, 1.0, 1.3))
-    monkeypatch.setattr("courier_batching.simulation.time.monotonic", lambda: next(clock))
+    monkeypatch.setattr("courier_batching.simulation.monotonic", lambda: next(clock))
     scenario = make_scenario(
         darkstore_x_km=0, darkstore_y_km=0,
         orders=(

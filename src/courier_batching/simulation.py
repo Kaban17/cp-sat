@@ -21,9 +21,9 @@ extra minute. Pass ``max_time_min`` to allow a longer deliberate wait.
 from __future__ import annotations
 
 import math
-import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from time import monotonic
 
 from numpy import ndarray
 
@@ -115,13 +115,17 @@ class SimulationResult:
 
     @property
     def late_delivery_rate(self) -> float:
-        return (sum(d.delivery_min > d.deadline_min for d in self.deliveries)
-                / len(self.deliveries) if self.deliveries else 0.0)
+        if not self.deliveries:
+            return 0.0
+        late = sum(d.delivery_min > d.deadline_min for d in self.deliveries)
+        return late / len(self.deliveries)
 
     @property
     def mean_ready_to_delivery_min(self) -> float:
-        return (sum(d.delivery_min - d.ready_min for d in self.deliveries)
-                / len(self.deliveries) if self.deliveries else 0.0)
+        if not self.deliveries:
+            return 0.0
+        total = sum(d.delivery_min - d.ready_min for d in self.deliveries)
+        return total / len(self.deliveries)
 
     @property
     def km_per_delivered_order(self) -> float:
@@ -129,8 +133,9 @@ class SimulationResult:
 
     @property
     def mean_computation_sec(self) -> float:
-        return (sum(t.computation_sec for t in self.decision_timings)
-                / len(self.decision_timings) if self.decision_timings else 0.0)
+        if not self.decision_timings:
+            return 0.0
+        return sum(t.computation_sec for t in self.decision_timings) / len(self.decision_timings)
 
     @property
     def end_min(self) -> float:
@@ -190,9 +195,11 @@ def simulate(
                 ready_orders=ready_orders,
                 available_courier_ids=available,
             )
-            started = time.monotonic()
-            assignments = _assignments_from_dispatcher(dispatcher, view)
-            timings.append(DecisionTiming(time_min=time_min, computation_sec=time.monotonic() - started))
+            started = monotonic()
+            decision = dispatcher(view)
+            elapsed = monotonic() - started
+            timings.append(DecisionTiming(time_min=time_min, computation_sec=elapsed))
+            assignments = _validate_decision(decision)
             _commit_assignments(
                 assignments,
                 view,
@@ -253,11 +260,7 @@ def _free_courier_ids(couriers: Sequence[_Courier], time_min: float) -> tuple[in
     )
 
 
-def _assignments_from_dispatcher(
-    dispatcher: Callable[[DispatchView], Sequence[Assignment]],
-    view: DispatchView,
-) -> tuple[Assignment, ...]:
-    returned = dispatcher(view)
+def _validate_decision(returned: Sequence[Assignment]) -> tuple[Assignment, ...]:
     if isinstance(returned, (str, bytes, Assignment)) or not isinstance(returned, Sequence):
         raise TypeError("dispatcher must return a sequence of Assignment values")
     assignments: list[Assignment] = []
