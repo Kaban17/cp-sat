@@ -10,7 +10,7 @@
   <header class="banner">
     <div class="wrap">
       <h1>Courier batching</h1>
-      <p>Shared clock for greedy, Hungarian, CP-SAT singles, and CP-SAT pairs.</p>
+      <p id="meta" class="meta"></p>
     </div>
   </header>
   <p id="loading" class="loading">Loading replay…</p>
@@ -27,16 +27,15 @@
               <select id="seed"></select>
             </label>
             <button type="button" id="play" aria-pressed="false">Play</button>
-            <label class="field">Speed
+            <label class="field">Min / sec
               <select id="speed" title="Simulated minutes per real second">
-                <option value="1">1×</option>
-                <option value="2">2×</option>
-                <option value="5">5×</option>
-                <option value="10">10×</option>
-                <option value="30">30×</option>
+                <option value="1">1</option>
+                <option value="2">2</option>
+                <option value="5">5</option>
+                <option value="10">10</option>
+                <option value="30">30</option>
               </select>
             </label>
-            <p id="meta" class="meta"></p>
           </div>
           <div class="seek-line">
             <button type="button" id="back">−1 min</button>
@@ -46,7 +45,6 @@
           </div>
         </form>
         <ul id="legend" class="legend"></ul>
-        <p class="note">Orders appear when they are ready and disappear when delivered. Lines are the current trip, including the return. Grid lines are 1 km.</p>
         <p id="status" class="status" hidden></p>
       </div>
     </div>

@@ -500,7 +500,11 @@
 
   function showLibrary(data) {
     library = Playback.prepareDocument(data);
-    session = Playback.createPlayback(library.cases[0]);
+    const initial = library.cases.find(model => model.level === "peak" && model.seed === 2);
+    session = Playback.createPlayback(initial || library.cases[0]);
+    if (initial) {
+      session = Playback.reduce(session, { type: "seek", timeMin: initial.horizonMin / 2 });
+    }
     const levels = [];
     library.cases.forEach(function (model) {
       if (!levels.some(function (item) { return item.value === model.level; })) {

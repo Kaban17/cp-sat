@@ -30,7 +30,7 @@ test("strategy order and the missing-data command stay fixed", function () {
   assert.match(missing.summary, /results\/experiment\/replay\.json/);
   assert.match(missing.summary, /web\/index\.html/);
   assert.match(missing.command, /uv run --locked --python 3\.12 python -m courier_batching\.runs --output results\/experiment/);
-  assert.match(missing.command, /python -m http\.server/);
+  assert.match(missing.command, /python3 -m http\.server/);
   assert.match(playback.dataError("schema").summary, /courier-batching-replay-v1/);
   assert.match(playback.dataError("invalid", "Order 4 has no departure.").summary, /Order 4 has no departure/);
   assert.equal(playback.levelLabel("near_capacity", 40), "Near capacity · 40/h");

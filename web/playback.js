@@ -27,7 +27,7 @@
   const SLIDER_STEPS = 100000;
   const GENERATE_COMMAND =
     "uv run --locked --python 3.12 python -m courier_batching.runs --output results/experiment";
-  const SERVE_COMMAND = "python -m http.server";
+  const SERVE_COMMAND = "python3 -m http.server 8000 --bind 127.0.0.1";
 
   function fail(code, message) {
     const error = new Error(message);

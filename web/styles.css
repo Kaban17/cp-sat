@@ -31,6 +31,14 @@ body {
   padding: 0.75rem 0 0.85rem;
 }
 
+.banner .wrap {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.25rem 1rem;
+}
+
 .banner h1 {
   margin: 0;
   font-family: Palatino, "Palatino Linotype", "Iowan Old Style", Georgia, serif;
@@ -100,7 +108,14 @@ button {
   letter-spacing: 0;
 }
 
-button[aria-pressed="true"] {
+#play {
+  min-width: 5rem;
+  background: #1b6b4a;
+  color: white;
+  border-color: transparent;
+}
+
+#play[aria-pressed="true"] {
   background: var(--banner);
   color: var(--banner-ink);
   border-color: var(--banner);
@@ -176,7 +191,6 @@ input[type="range"] {
   border-radius: 50%;
 }
 
-.note,
 .status {
   margin: 0.35rem 0 0;
   color: var(--muted);
@@ -196,6 +210,8 @@ input[type="range"] {
   min-width: 0;
   background: var(--paper);
   border: 1px solid #d5cdc0;
+  border-radius: 9px;
+  overflow: hidden;
 }
 
 .map header {
@@ -225,8 +241,7 @@ input[type="range"] {
 .map canvas {
   display: block;
   width: 100%;
-  height: auto;
-  aspect-ratio: 1;
+  height: clamp(210px, calc(50dvh - 135px), 510px);
   background: var(--map);
 }
 
@@ -253,5 +268,9 @@ input[type="range"] {
 
 @media (max-width: 520px) {
   .maps { grid-template-columns: 1fr; }
-  .clock { text-align: left; }
+  .map canvas { height: auto; aspect-ratio: 1; }
+  .seek-line { display: grid; grid-template-columns: auto 1fr auto; }
+  #seek { grid-row: 1; grid-column: 1 / -1; width: 100%; }
+  .seek-line .clock { text-align: center; min-width: 0; }
+
 }
