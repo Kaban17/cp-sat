@@ -742,11 +742,237 @@ test("the order control is available in the page", function () {
   assert.match(html, /id="order"/);
   assert.match(html, /id="order-summary"/);
   assert.match(html, /id="order-compare"/);
+  assert.match(html, /id="results"/);
+  assert.match(html, /id="metric-cards"/);
+  assert.match(html, /id="metric-diff"/);
   assert.match(app, /selectOrder/);
   assert.match(app, /orderAtCanvasPoint/);
   assert.match(app, /deliveryMin === null/);
+  assert.match(app, /renderCounts/);
+  assert.match(app, /frame\.metrics/);
+  assert.match(app, /replaceChildren\(\)/);
   assert.match(css, /\.order-compare/);
+  assert.match(css, /\.map-counts/);
+  assert.match(css, /\.metric-cards/);
   assert.match(css, /max-width: 520px/);
+  assert.match(css, /max-width: 720px/);
+});
+
+function closeEnough(actual, expected, label) {
+  const scale = Math.max(1, Math.abs(expected));
+  assert.ok(
+    Math.abs(actual - expected) <= 1e-8 * scale,
+    label + ": " + actual + " vs " + expected,
+  );
+}
+
+function metricsCase() {
+  const model = decisionModel();
+  const rawDecisions = {
+    greedy: [],
+    hungarian: [],
+    cp_sat_singles: [{ time_min: 2, computation_sec: 0.002, wait: false }],
+    cp_sat_pairs: [
+      { time_min: 2, computation_sec: 0.004, wait: false },
+      { time_min: 3, computation_sec: 0.008, wait: true },
+    ],
+  };
+  playback.STRATEGIES.forEach(function (spec) {
+    model.strategies.get(spec.id).decisions = rawDecisions[spec.id].map(function (decision) {
+      return {
+        timeMin: decision.time_min,
+        computationSec: decision.computation_sec,
+        wait: decision.wait,
+      };
+    });
+  });
+  return model;
+}
+
+test("late counts follow deliveries and seeking does not keep them", function () {
+  const model = decisionModel();
+  const pairsAt = function (time) {
+    return playback.deliveryCounts(model, "cp_sat_pairs", time);
+  };
+  const greedyAt = function (time) {
+    return playback.deliveryCounts(model, "greedy", time);
+  };
+  assert.deepEqual(pairsAt(4.9), { queue: 0, delivered: 0, late: 0 });
+  assert.deepEqual(greedyAt(5), { queue: 1, delivered: 1, late: 0 });
+  assert.equal(greedyAt(5).queue, playback.queueAt(model, "greedy", 5).length);
+  const overdue = playback.frameAt(model, 5).panels[0];
+  assert.equal(overdue.orders.some(function (order) {
+    return order.id === 1 && order.overdue;
+  }), true);
+  assert.deepEqual(overdue.counts, { queue: 1, delivered: 1, late: 0 });
+  assert.deepEqual(pairsAt(5), { queue: 0, delivered: 1, late: 0 });
+  assert.deepEqual(pairsAt(6), { queue: 0, delivered: 3, late: 1 });
+  assert.deepEqual(greedyAt(6), { queue: 1, delivered: 2, late: 0 });
+
+  let state = playback.reduce(playback.createPlayback(model), { type: "seek", timeMin: 6 });
+  assert.equal(state.frame.panels[3].counts.late, 1);
+  state = playback.reduce(state, { type: "seek", timeMin: 4.9 });
+  assert.deepEqual(state.frame.panels[3].counts, pairsAt(4.9));
+  assert.equal(state.frame.metrics, null);
+  assert.equal(state.frame.complete, false);
+  state = playback.reduce(state, { type: "step", minutes: 1.1 });
+  assert.deepEqual(state.frame.panels[3].counts, pairsAt(6));
+
+  const ended = playback.reduce(state, { type: "seek", timeMin: state.endMin });
+  assert.equal(ended.frame.complete, true);
+  assert.equal(ended.frame.metrics.strategies.length, 4);
+  const restarted = playback.reduce(ended, { type: "play" });
+  assert.equal(restarted.timeMin, 0);
+  assert.equal(restarted.frame.metrics, null);
+  assert.deepEqual(restarted.frame.panels[3].counts, pairsAt(0));
+  assert.equal(ended.frame.panels[3].counts.late, 1);
+
+  const other = playback.prepareCase({
+    level: "deadline",
+    seed: 1,
+    intensity_per_hour: 1,
+    horizon_min: 10,
+    area_half_side_km: 1,
+    speed_km_per_min: 1,
+    darkstore_x_km: 0,
+    darkstore_y_km: 0,
+    courier_ids: [1],
+    orders: [{ order_id: 4, x_km: 1, y_km: 0, ready_min: 0, deadline_min: 4 }],
+    strategies: {
+      greedy: { trips: [{ courier_id: 1, depart_min: 0, return_min: 8, stops: [{ order_id: 4, arrival_min: 4 }] }] },
+      hungarian: { trips: [{ courier_id: 1, depart_min: 0, return_min: 8, stops: [{ order_id: 4, arrival_min: 4 }] }] },
+      cp_sat_singles: { trips: [{ courier_id: 1, depart_min: 0, return_min: 8, stops: [{ order_id: 4, arrival_min: 4 }] }] },
+      cp_sat_pairs: { trips: [{ courier_id: 1, depart_min: 0, return_min: 8, stops: [{ order_id: 4, arrival_min: 4 }] }] },
+    },
+  });
+  assert.deepEqual(playback.deliveryCounts(other, "greedy", 4), { queue: 0, delivered: 1, late: 0 });
+  const switched = playback.reduce(ended, { type: "replaceCase", model: other });
+  assert.equal(switched.model, other);
+  assert.equal(switched.frame.metrics, null);
+  assert.equal(switched.frame.panels[0].counts.delivered, playback.frameAt(other, switched.timeMin).panels[0].counts.delivered);
+  assert.notEqual(switched.frame.panels[0].counts.delivered, ended.frame.panels[0].counts.delivered);
+});
+
+test("final metrics include returns and wait decisions", function () {
+  const model = metricsCase();
+  const metrics = playback.finalMetrics(model);
+  const pairs = metrics.strategies[3];
+  const singles = metrics.strategies[2];
+  assert.equal(pairs.id, "cp_sat_pairs");
+  closeEnough(pairs.kmPerOrder, 4.8, "pairs km");
+  closeEnough(pairs.meanReadyToDeliveryMin, 3.4, "pairs ready");
+  closeEnough(pairs.latePercent, 100 / 3, "pairs late");
+  closeEnough(pairs.meanDecisionMs, 6, "pairs decision");
+  closeEnough(singles.kmPerOrder, 6.8, "singles km");
+  closeEnough(singles.meanReadyToDeliveryMin, 5.4, "singles ready");
+  closeEnough(singles.meanDecisionMs, 2, "singles decision");
+  closeEnough(metrics.difference.latePercentagePoints, 0, "late pp");
+  closeEnough(metrics.difference.meanReadyToDeliveryMin, -2, "ready diff");
+  closeEnough(metrics.difference.kmPerOrder, -2, "km diff");
+  closeEnough(metrics.difference.meanDecisionMs, 4, "decision diff");
+  assert.equal(metrics.difference.title, "CP-SAT pairs − singles");
+  const shown = playback.formatDifference(metrics.difference);
+  assert.deepEqual(shown.rows.map(function (row) {
+    return row.value;
+  }), [
+    "0.00 percentage points",
+    "−2.00 min",
+    "−2.0000 km/order",
+    "+4.000 ms",
+  ]);
+  assert.deepEqual(playback.formatStrategyMetrics(pairs).map(function (row) {
+    return row.value;
+  }), ["33.33%", "3.40 min", "4.8000 km/order", "6.000 ms"]);
+  assert.equal(playback.formatCounts({ queue: 2, delivered: 3, late: 1 }), "Queue 2 · Delivered 3 · Late 1");
+
+  const end = playback.frameAt(model, playback.latestReturnMin(model));
+  assert.equal(end.complete, true);
+  assert.equal(end.metrics.strategies[3].meanDecisionMs, pairs.meanDecisionMs);
+  const beforeEnd = playback.frameAt(model, end.endMin - 0.01);
+  assert.equal(beforeEnd.metrics, null);
+  assert.throws(
+    function () {
+      playback.prepareCase({
+        level: "bad-decision",
+        seed: 1,
+        intensity_per_hour: 1,
+        horizon_min: 5,
+        area_half_side_km: 1,
+        speed_km_per_min: 1,
+        darkstore_x_km: 0,
+        darkstore_y_km: 0,
+        courier_ids: [1],
+        orders: [{ order_id: 1, x_km: 1, y_km: 0, ready_min: 0, deadline_min: 5 }],
+        strategies: {
+          greedy: { trips: [{ courier_id: 1, depart_min: 0, return_min: 2, stops: [{ order_id: 1, arrival_min: 1 }] }], decisions: [{ time_min: 0, computation_sec: 0.1 }] },
+          hungarian: { trips: [{ courier_id: 1, depart_min: 0, return_min: 2, stops: [{ order_id: 1, arrival_min: 1 }] }] },
+          cp_sat_singles: { trips: [{ courier_id: 1, depart_min: 0, return_min: 2, stops: [{ order_id: 1, arrival_min: 1 }] }] },
+          cp_sat_pairs: { trips: [{ courier_id: 1, depart_min: 0, return_min: 2, stops: [{ order_id: 1, arrival_min: 1 }] }] },
+        },
+      });
+    },
+    /wait flag/,
+  );
+});
+
+test("replay metrics match main.json on the same stream", function () {
+  const mainPath = path.join(repoRoot, "results", "experiment", "main.json");
+  assert.ok(fs.existsSync(mainPath), "results/experiment/main.json is missing");
+  const main = JSON.parse(fs.readFileSync(mainPath, "utf8"));
+  const replay = JSON.parse(fs.readFileSync(replayPath, "utf8"));
+  const document = playback.prepareDocument(replay);
+  assert.equal(document.cases.length, main.runs.length / 4);
+  let sawWait = false;
+  document.cases.forEach(function (model) {
+    const metrics = playback.finalMetrics(model);
+    const rawCase = replay.cases.find(function (item) {
+      return item.level === model.level && item.seed === model.seed;
+    });
+    metrics.strategies.forEach(function (row) {
+      const run = main.runs.find(function (item) {
+        return item.level === model.level && item.seed === model.seed && item.configuration === row.id;
+      });
+      assert.ok(run, model.level + " seed " + model.seed + " " + row.id);
+      closeEnough(row.latePercent, 100 * run.late_fraction, "late");
+      closeEnough(row.meanReadyToDeliveryMin, run.mean_ready_to_delivery_min, "ready");
+      closeEnough(row.kmPerOrder, run.km_per_delivered_order, "km");
+      closeEnough(row.meanDecisionMs, 1000 * run.mean_decision_sec, "decision");
+      const decisions = rawCase.strategies[row.id].decisions;
+      let sum = 0;
+      let dispatchSum = 0;
+      let dispatchCount = 0;
+      decisions.forEach(function (decision) {
+        sum += decision.computation_sec;
+        if (decision.wait) {
+          sawWait = true;
+        } else {
+          dispatchSum += decision.computation_sec;
+          dispatchCount += 1;
+        }
+      });
+      const meanMs = decisions.length === 0 ? 0 : (1000 * sum) / decisions.length;
+      closeEnough(row.meanDecisionMs, meanMs, "replay decisions");
+      if (dispatchCount !== decisions.length && dispatchCount > 0) {
+        const withoutWaits = (1000 * dispatchSum) / dispatchCount;
+        assert.ok(Math.abs(withoutWaits - row.meanDecisionMs) > 1e-9);
+      }
+    });
+    const frame = playback.frameAt(model, playback.latestReturnMin(model));
+    assert.equal(frame.complete, true);
+    assert.equal(frame.metrics.difference.title, playback.DIFFERENCE_TITLE);
+    const earlier = playback.reduce(
+      playback.reduce(playback.createPlayback(model), { type: "seek", timeMin: frame.endMin }),
+      { type: "seek", timeMin: 0 },
+    );
+    assert.equal(earlier.frame.metrics, null);
+    earlier.frame.panels.forEach(function (panel) {
+      assert.deepEqual(panel.counts, playback.deliveryCounts(model, panel.id, 0));
+      assert.equal(panel.counts.delivered <= frame.panels.find(function (item) {
+        return item.id === panel.id;
+      }).counts.delivered, true);
+    });
+  });
+  assert.equal(sawWait, true);
 });
 
 test("a bad schema is rejected", function () {

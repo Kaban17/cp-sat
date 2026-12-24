@@ -267,7 +267,7 @@ input[type="range"] {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 0.55rem;
-  padding: 0.65rem 0 1.1rem;
+  padding: 0.65rem 0 0.7rem;
 }
 
 .map {
@@ -305,9 +305,137 @@ input[type="range"] {
 .map canvas {
   display: block;
   width: 100%;
-  height: clamp(200px, calc(50dvh - 196px), 480px);
+  height: clamp(188px, calc(50dvh - 224px), 460px);
   background: var(--map);
   touch-action: manipulation;
+}
+
+.map-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.12rem 0.65rem;
+  margin: 0;
+  padding: 0.28rem 0.5rem 0.38rem;
+  border-top: 1px solid #e5dccf;
+  font-size: 0.74rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.map-counts span {
+  white-space: nowrap;
+}
+
+.map-counts .count-label {
+  color: var(--muted);
+}
+
+.map-counts .is-late .count-value {
+  color: #8c2f1b;
+  font-weight: 650;
+}
+
+.results {
+  margin: 0 0 1.1rem;
+  padding: 0.55rem 0.65rem 0.7rem;
+  background: var(--paper);
+  border: 1px solid #d5cdc0;
+  border-radius: 9px;
+}
+
+.results h2 {
+  margin: 0;
+  font-family: Palatino, "Palatino Linotype", "Iowan Old Style", Georgia, serif;
+  font-size: 1.02rem;
+  font-weight: 600;
+}
+
+.results-note {
+  margin: 0.12rem 0 0.45rem;
+  color: var(--muted);
+  font-size: 0.74rem;
+}
+
+.metric-cards,
+.diff-rows {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.35rem;
+}
+
+.metric-card,
+.diff-rows {
+  min-width: 0;
+}
+
+.metric-card {
+  padding: 0.28rem 0.4rem 0.34rem;
+  background: #fffdf8;
+  border: 1px solid #e3dacd;
+  border-left: 3px solid var(--strategy);
+  border-radius: 4px;
+}
+
+.metric-card h3,
+.metric-diff h3 {
+  margin: 0;
+  font-size: 0.72rem;
+  font-weight: 650;
+}
+
+.metric-card dl,
+.diff-rows {
+  margin: 0.18rem 0 0;
+}
+
+.metric-card dl div {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.4rem;
+  margin-top: 0.08rem;
+  font-size: 0.72rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.metric-card dt {
+  color: var(--muted);
+}
+
+.metric-card dd {
+  margin: 0;
+  text-align: right;
+}
+
+.metric-diff {
+  margin-top: 0.5rem;
+  padding-top: 0.45rem;
+  border-top: 1px solid #e5dccf;
+}
+
+.diff-rows {
+  list-style: none;
+  padding: 0;
+}
+
+.diff-rows li {
+  min-width: 0;
+  padding: 0.22rem 0.4rem;
+  background: #fffdf8;
+  border: 1px solid #e3dacd;
+  border-radius: 4px;
+}
+
+.diff-rows span {
+  display: block;
+  color: var(--muted);
+  font-size: 0.68rem;
+}
+
+.diff-rows strong {
+  display: block;
+  margin-top: 0.08rem;
+  font-size: 0.78rem;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
 }
 
 .error {
@@ -334,6 +462,8 @@ input[type="range"] {
 @media (max-width: 720px) {
   .inspector { grid-template-columns: 1fr; }
   .order-compare { grid-template-columns: 1fr 1fr; }
+  .metric-cards,
+  .diff-rows { grid-template-columns: 1fr 1fr; }
 }
 
 @media (max-width: 520px) {
@@ -343,4 +473,6 @@ input[type="range"] {
   #seek { grid-row: 1; grid-column: 1 / -1; width: 100%; }
   .seek-line .clock { text-align: center; min-width: 0; }
   .order-compare { grid-template-columns: 1fr; }
+  .metric-cards,
+  .diff-rows { grid-template-columns: 1fr; }
 }

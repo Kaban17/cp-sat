@@ -9,6 +9,11 @@
  * the clock. Every frame is derived from the case, the clock, and the selected
  * order. An order that is not ready yet contributes no location, deadline, or
  * delivery time. A new stream clears the selection.
+ *
+ * Delivered and late counts use arrivals at or before t. A late delivery is an
+ * arrival after the deadline, so an overdue order still on the map is not late
+ * yet. Final metrics use the whole run through the last return on every
+ * strategy. Decision time averages every logged decision, including waits.
  */
 (function (root, factory) {
   const api = factory();
@@ -30,6 +35,9 @@
   const GENERATE_COMMAND =
     "uv run --locked --python 3.12 python -m courier_batching.runs --output results/experiment";
   const SERVE_COMMAND = "python3 -m http.server 8000 --bind 127.0.0.1";
+  const RESULTS_NOTE =
+    "Measured through the last return across all four strategies.";
+  const DIFFERENCE_TITLE = "CP-SAT pairs − singles";
 
   function fail(code, message) {
     const error = new Error(message);
@@ -98,6 +106,32 @@
     };
   }
 
+  function readDecisions(raw) {
+    if (!raw || !Object.prototype.hasOwnProperty.call(raw, "decisions")) {
+      return [];
+    }
+    if (!Array.isArray(raw.decisions)) {
+      fail("invalid", "A strategy log has no decisions.");
+    }
+    return raw.decisions.map(function (decision) {
+      if (!decision || typeof decision !== "object") {
+        fail("invalid", "A decision in the replay file is missing.");
+      }
+      if (typeof decision.wait !== "boolean") {
+        fail("invalid", "A decision has no wait flag.");
+      }
+      const computationSec = asFinite("computation_sec", decision.computation_sec);
+      if (computationSec < 0) {
+        fail("invalid", "computation_sec must be nonnegative");
+      }
+      return {
+        timeMin: asFinite("time_min", decision.time_min),
+        computationSec: computationSec,
+        wait: decision.wait,
+      };
+    });
+  }
+
   function indexStrategy(raw, ordersById, courierIds) {
     if (!raw || !Array.isArray(raw.trips)) {
       fail("invalid", "A strategy log has no trips.");
@@ -155,6 +189,7 @@
       arrival: arrival,
       tripByOrder: tripByOrder,
       byCourier: byCourier,
+      decisions: readDecisions(raw),
     };
   }
 
@@ -506,10 +541,144 @@
       title: spec.title,
       color: spec.color,
       queue: queueAt(model, spec.id, timeMin),
+      counts: deliveryCounts(model, spec.id, timeMin),
       couriers: couriers,
       routes: activeRoutes(model, spec.id, timeMin),
       orders: orders,
       selection: selectionMarker(model, spec, selectedOrderId, timeMin),
+    };
+  }
+
+  function deliveryCounts(model, strategy, timeMin) {
+    const moment = asFinite("time_min", timeMin);
+    const arrival = strategyLog(model, strategy).arrival;
+    let delivered = 0;
+    let late = 0;
+    model.orders.forEach(function (order) {
+      const arrivalMin = arrival.get(order.id);
+      if (arrivalMin <= moment) {
+        delivered += 1;
+        if (arrivalMin > order.deadlineMin) {
+          late += 1;
+        }
+      }
+    });
+    return {
+      queue: queueAt(model, strategy, moment).length,
+      delivered: delivered,
+      late: late,
+    };
+  }
+
+  function strategyMetrics(model, strategyId) {
+    const spec = STRATEGIES.find(function (item) {
+      return item.id === strategyId;
+    });
+    if (!spec) {
+      throw new Error("unknown strategy " + strategyId);
+    }
+    const log = strategyLog(model, strategyId);
+    const orderCount = model.orders.length;
+    let lateCount = 0;
+    let readyToDeliveryMin = 0;
+    let distanceKm = 0;
+    log.trips.forEach(function (trip) {
+      distanceKm += (trip.returnMin - trip.departMin) * model.speedKmPerMin;
+      trip.stops.forEach(function (stop) {
+        const order = model.ordersById.get(stop.orderId);
+        readyToDeliveryMin += stop.arrivalMin - order.readyMin;
+        if (stop.arrivalMin > order.deadlineMin) {
+          lateCount += 1;
+        }
+      });
+    });
+    let computationSec = 0;
+    log.decisions.forEach(function (decision) {
+      computationSec += decision.computationSec;
+    });
+    return {
+      id: spec.id,
+      title: spec.title,
+      latePercent: orderCount === 0 ? 0 : (100 * lateCount) / orderCount,
+      meanReadyToDeliveryMin: orderCount === 0 ? 0 : readyToDeliveryMin / orderCount,
+      kmPerOrder: orderCount === 0 ? 0 : distanceKm / orderCount,
+      meanDecisionMs:
+        log.decisions.length === 0 ? 0 : (1000 * computationSec) / log.decisions.length,
+    };
+  }
+
+  function finalMetrics(model) {
+    const strategies = STRATEGIES.map(function (spec) {
+      return strategyMetrics(model, spec.id);
+    });
+    const byId = new Map(strategies.map(function (item) {
+      return [item.id, item];
+    }));
+    const pairs = byId.get("cp_sat_pairs");
+    const singles = byId.get("cp_sat_singles");
+    return {
+      strategies: strategies,
+      difference: {
+        title: DIFFERENCE_TITLE,
+        latePercentagePoints: pairs.latePercent - singles.latePercent,
+        meanReadyToDeliveryMin: pairs.meanReadyToDeliveryMin - singles.meanReadyToDeliveryMin,
+        kmPerOrder: pairs.kmPerOrder - singles.kmPerOrder,
+        meanDecisionMs: pairs.meanDecisionMs - singles.meanDecisionMs,
+      },
+    };
+  }
+
+  function signedFixed(value, digits) {
+    const numeric = asFinite("value", value);
+    const rounded = Number(numeric.toFixed(digits));
+    const body = Math.abs(rounded).toFixed(digits);
+    if (rounded > 0) {
+      return "+" + body;
+    }
+    if (rounded < 0) {
+      return "−" + body;
+    }
+    return body;
+  }
+
+  function formatCounts(counts) {
+    return (
+      "Queue " + counts.queue +
+      " · Delivered " + counts.delivered +
+      " · Late " + counts.late
+    );
+  }
+
+  function formatStrategyMetrics(metrics) {
+    return [
+      { label: "Late", value: metrics.latePercent.toFixed(2) + "%" },
+      { label: "Ready to delivery", value: metrics.meanReadyToDeliveryMin.toFixed(2) + " min" },
+      { label: "Distance", value: metrics.kmPerOrder.toFixed(4) + " km/order" },
+      { label: "Decision", value: metrics.meanDecisionMs.toFixed(3) + " ms" },
+    ];
+  }
+
+  function formatDifference(difference) {
+    return {
+      title: difference.title,
+      rows: [
+        {
+          label: "Late",
+          value: signedFixed(difference.latePercentagePoints, 2) + " percentage points",
+        },
+        {
+          label: "Ready to delivery",
+          value: signedFixed(difference.meanReadyToDeliveryMin, 2) + " min",
+        },
+        {
+          label: "Distance",
+          value: signedFixed(difference.kmPerOrder, 4) + " km/order",
+        },
+        {
+          label: "Decision",
+          value: signedFixed(difference.meanDecisionMs, 3) + " ms",
+        },
+      ],
     };
   }
 
@@ -544,8 +713,12 @@
     const endMin = latestReturnMin(model);
     const time = clampTime(timeMin, endMin);
     const selected = selectedOrderId === undefined ? null : selectedOrderId;
+    const complete = time === endMin;
     return {
       timeMin: time,
+      endMin: endMin,
+      complete: complete,
+      metrics: complete ? finalMetrics(model) : null,
       panels: STRATEGIES.map(function (spec) {
         return panelAt(model, spec, time, selected);
       }),
@@ -894,11 +1067,18 @@
     SLIDER_STEPS: SLIDER_STEPS,
     GENERATE_COMMAND: GENERATE_COMMAND,
     SERVE_COMMAND: SERVE_COMMAND,
+    RESULTS_NOTE: RESULTS_NOTE,
+    DIFFERENCE_TITLE: DIFFERENCE_TITLE,
     dataError: dataError,
     prepareDocument: prepareDocument,
     prepareCase: prepareCase,
     findCase: findCase,
     queueAt: queueAt,
+    deliveryCounts: deliveryCounts,
+    finalMetrics: finalMetrics,
+    formatCounts: formatCounts,
+    formatStrategyMetrics: formatStrategyMetrics,
+    formatDifference: formatDifference,
     departureMin: departureMin,
     courierPositions: courierPositions,
     latestReturnMin: latestReturnMin,

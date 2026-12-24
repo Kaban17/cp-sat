@@ -22,6 +22,10 @@
   const orderSelect = document.getElementById("order");
   const orderSummary = document.getElementById("order-summary");
   const orderCompare = document.getElementById("order-compare");
+  const resultsEl = document.getElementById("results");
+  const resultsNote = document.getElementById("results-note");
+  const metricCards = document.getElementById("metric-cards");
+  const metricDiff = document.getElementById("metric-diff");
 
   let library = null;
   let session = null;
@@ -106,10 +110,86 @@
       canvas.addEventListener("pointermove", function (event) {
         hoverCanvas(canvas, event);
       });
-      section.append(header, canvas);
+      const counts = document.createElement("p");
+      counts.className = "map-counts";
+      section.append(header, canvas, counts);
       mapsEl.append(section);
-      return { spec: spec, time: time, canvas: canvas };
+      return { spec: spec, time: time, canvas: canvas, counts: counts };
     });
+  }
+
+  function renderCounts(node, counts) {
+    node.replaceChildren();
+    [
+      ["Queue", counts.queue, false],
+      ["Delivered", counts.delivered, false],
+      ["Late", counts.late, counts.late > 0],
+    ].forEach(function (part) {
+      const item = document.createElement("span");
+      if (part[2]) {
+        item.className = "is-late";
+      }
+      const label = document.createElement("span");
+      label.className = "count-label";
+      label.textContent = part[0] + " ";
+      const value = document.createElement("span");
+      value.className = "count-value";
+      value.textContent = String(part[1]);
+      item.append(label, value);
+      node.append(item);
+    });
+  }
+
+  function renderResults() {
+    const metrics = session.frame.metrics;
+    if (!metrics) {
+      resultsEl.hidden = true;
+      resultsNote.textContent = "";
+      metricCards.replaceChildren();
+      metricDiff.replaceChildren();
+      return;
+    }
+    resultsEl.hidden = false;
+    resultsNote.textContent = Playback.RESULTS_NOTE;
+    metricCards.replaceChildren();
+    metrics.strategies.forEach(function (item) {
+      const card = document.createElement("article");
+      card.className = "metric-card";
+      const spec = Playback.STRATEGIES.find(function (entry) {
+        return entry.id === item.id;
+      });
+      card.style.setProperty("--strategy", spec.color);
+      const title = document.createElement("h3");
+      title.textContent = item.title;
+      const list = document.createElement("dl");
+      Playback.formatStrategyMetrics(item).forEach(function (row) {
+        const line = document.createElement("div");
+        const term = document.createElement("dt");
+        term.textContent = row.label;
+        const detail = document.createElement("dd");
+        detail.textContent = row.value;
+        line.append(term, detail);
+        list.append(line);
+      });
+      card.append(title, list);
+      metricCards.append(card);
+    });
+    const formatted = Playback.formatDifference(metrics.difference);
+    metricDiff.replaceChildren();
+    const heading = document.createElement("h3");
+    heading.textContent = formatted.title;
+    const rows = document.createElement("ul");
+    rows.className = "diff-rows";
+    formatted.rows.forEach(function (row) {
+      const item = document.createElement("li");
+      const label = document.createElement("span");
+      label.textContent = row.label;
+      const value = document.createElement("strong");
+      value.textContent = row.value;
+      item.append(label, value);
+      rows.append(item);
+    });
+    metricDiff.append(heading, rows);
   }
 
   function fillSelect(select, options, value) {
@@ -583,11 +663,13 @@
     speedSelect.value = String(session.speed);
     metaEl.textContent = metaText(session.model);
     renderInspector();
+    renderResults();
     const frame = session.frame;
     const prepared = [];
     panels.forEach(function (panel, index) {
       panel.time.textContent = frame.timeMin.toFixed(1) + " min";
       panel.framePanel = frame.panels[index];
+      renderCounts(panel.counts, frame.panels[index].counts);
       const size = prepareCanvas(panel.canvas);
       if (size) {
         panel.box = { width: size.width, height: size.height };
