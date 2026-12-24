@@ -21,6 +21,10 @@ smaller distance, lateness, waiting-age and deadline-pressure weights.
 
 Greedy ignores weights. The frozen set is still the set passed to every main
 configuration, and Hungarian and both CP-SAT solvers receive that same object.
+
+The main grid also writes ``replay.json``. Each load and seed is stored once,
+and the four strategy logs come from the same simulation as that case's
+metrics. Pilot runs are not recorded.
 """
 
 from __future__ import annotations
@@ -41,6 +45,7 @@ from courier_batching.load import (
     LoadGrid,
     default_load_grid,
 )
+from courier_batching.replay import record_case, replay_document
 from courier_batching.scenario import Scenario
 from courier_batching.simulation import SimulationResult, simulate
 
@@ -157,11 +162,15 @@ def run_grid(
     phase: str,
     configurations: Sequence[str] = CONFIGURATION_NAMES,
     time_limit_sec: float = DEFAULT_TIME_LIMIT_SEC,
+    replay_cases: list | None = None,
 ) -> tuple[dict, ...]:
     """Simulate the requested configurations on every case of ``grid``.
 
     Each case is drawn once. All four dispatchers are bound to that scenario
     before any of them runs. ``time_limit_sec`` may be infinite on a pilot.
+    When ``replay_cases`` is a list, each finished case appends one replay
+    object built from those same results. Recording requires all four
+    configurations, so a pilot subset cannot be stored by passing the list.
     """
 
     if not isinstance(grid, LoadGrid):
@@ -170,7 +179,11 @@ def run_grid(
         raise TypeError("weights must be CostWeights")
     if type(phase) is not str or phase == "":
         raise ValueError("phase must be a non-empty string")
+    if replay_cases is not None and not isinstance(replay_cases, list):
+        raise TypeError("replay_cases must be a list or None")
     selected = _configuration_names(configurations)
+    if replay_cases is not None and selected != CONFIGURATION_NAMES:
+        raise ValueError("replay recording requires all four configurations")
     limit = _time_limit(time_limit_sec)
     records: list[dict] = []
     for case in grid.cases():
@@ -178,10 +191,12 @@ def run_grid(
         if any(item.scenario is not case.scenario for item in bound):
             raise RuntimeError("configurations must share the case scenario")
         by_name = {item.name: item for item in bound}
+        strategy_results: dict[str, SimulationResult] = {}
         for name in selected:
             configuration = by_name[name]
             allow_pairs = _allow_pairs(name)
             result = simulate(configuration.scenario, configuration.dispatcher)
+            strategy_results[name] = result
             ready_counts = [tick.ready_count for tick in result.decision_timings]
             candidate_counts = None
             if allow_pairs is not None:
@@ -212,6 +227,8 @@ def run_grid(
                     **metrics,
                 }
             )
+        if replay_cases is not None:
+            replay_cases.append(record_case(case, strategy_results))
     return tuple(records)
 
 
@@ -313,7 +330,7 @@ def run_experiment(
     main_grid: LoadGrid | None = None,
     weight_candidates: Sequence[CostWeights] | None = None,
 ) -> dict:
-    """Write pilot scores, per-run pilot rows and per-run main rows as JSON."""
+    """Write pilot scores, per-run rows and one main-grid replay file as JSON."""
 
     pilot = pilot_load_grid() if pilot_grid is None else pilot_grid
     main = default_load_grid() if main_grid is None else main_grid
@@ -343,18 +360,21 @@ def run_experiment(
         deadline_slack_min=pilot.deadline_slack_min,
         reference_km=reference_km,
     )
+    replay_cases: list[dict] = []
     main_runs = run_grid(
         main,
         chosen,
         phase="main",
         configurations=CONFIGURATION_NAMES,
         time_limit_sec=DEFAULT_TIME_LIMIT_SEC,
+        replay_cases=replay_cases,
     )
     output_dir = Path(output)
     output_dir.mkdir(parents=True, exist_ok=True)
     pilot_path = output_dir / "pilot.json"
     main_path = output_dir / "main.json"
     weights_path = output_dir / "chosen_weights.json"
+    replay_path = output_dir / "replay.json"
     _write_json(
         pilot_path,
         {
@@ -383,6 +403,7 @@ def run_experiment(
         },
     )
     _write_json(weights_path, asdict(chosen))
+    _write_json(replay_path, replay_document(replay_cases))
     chosen_summary = next(row for row in table if row["chosen"])
     return {
         "chosen_weights": asdict(chosen),
@@ -390,6 +411,7 @@ def run_experiment(
         "pilot_path": str(pilot_path),
         "main_path": str(main_path),
         "weights_path": str(weights_path),
+        "replay_path": str(replay_path),
     }
 
 
@@ -403,7 +425,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         "--output",
         required=True,
         type=Path,
-        help="Directory for pilot.json, main.json and chosen_weights.json",
+        help="Directory for pilot.json, main.json, chosen_weights.json and replay.json",
     )
     args = parser.parse_args(list(argv) if argv is not None else None)
     written = run_experiment(args.output)
@@ -418,6 +440,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     print(f"pilot: {written['pilot_path']}")
     print(f"main: {written['main_path']}")
     print(f"weights: {written['weights_path']}")
+    print(f"replay: {written['replay_path']}")
 
 
 def _score_runs(

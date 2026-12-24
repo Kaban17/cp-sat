@@ -1,4 +1,4 @@
-"""Courier batching scenarios, load-level grids and the dispatch loop."""
+"""Courier batching scenarios, load-level grids, the dispatch loop and replay."""
 
 from courier_batching.costs import (
     COST_SCALE,
@@ -23,6 +23,15 @@ from courier_batching.load import (
     LoadLevel,
     default_load_grid,
     single_trip_capacity_per_hour,
+)
+from courier_batching.replay import (
+    REPLAY_SCHEMA,
+    build_replay_case,
+    courier_positions,
+    queue_at,
+    record_case,
+    replay_document,
+    select_case,
 )
 from courier_batching.scenario import (
     Order,
@@ -65,6 +74,7 @@ __all__ = [
     "LoadCase",
     "LoadGrid",
     "LoadLevel",
+    "REPLAY_SCHEMA",
     "DecisionTiming",
     "Order",
     "Scenario",
@@ -73,11 +83,17 @@ __all__ = [
     "Stop",
     "StreamSpec",
     "Trip",
+    "build_replay_case",
+    "courier_positions",
     "default_load_grid",
     "distance_matrix_km",
     "generate_scenario",
     "greedy_dispatch",
     "make_scenario",
+    "queue_at",
+    "record_case",
+    "replay_document",
+    "select_case",
     "simulate",
     "single_trip_capacity_per_hour",
     "travel_time_matrix_min",
