@@ -29,6 +29,7 @@ import argparse
 import json
 import math
 from collections.abc import Sequence
+from dataclasses import asdict, replace
 from pathlib import Path
 
 import numpy as np
@@ -41,7 +42,7 @@ from courier_batching.load import (
     default_load_grid,
 )
 from courier_batching.scenario import Scenario
-from courier_batching.simulation import DispatchView, SimulationResult, simulate
+from courier_batching.simulation import SimulationResult, simulate
 
 PILOT_SEEDS = (4, 5)
 _REFERENCE_GRID = 512
@@ -78,18 +79,7 @@ def pilot_load_grid() -> LoadGrid:
     main = default_load_grid()
     if set(PILOT_SEEDS) & set(main.seeds):
         raise RuntimeError("pilot seeds overlap the default load grid")
-    return LoadGrid(
-        levels=main.levels,
-        seeds=PILOT_SEEDS,
-        courier_count=main.courier_count,
-        horizon_min=main.horizon_min,
-        area_half_side_km=main.area_half_side_km,
-        speed_km_per_min=main.speed_km_per_min,
-        deadline_slack_min=main.deadline_slack_min,
-        deadline_slack_max_min=main.deadline_slack_max_min,
-        darkstore_x_km=main.darkstore_x_km,
-        darkstore_y_km=main.darkstore_y_km,
-    )
+    return replace(main, seeds=PILOT_SEEDS)
 
 
 def mean_single_round_trip_km(area_half_side_km: float) -> float:
@@ -152,17 +142,12 @@ def select_weights(
             deadline_slack_min=deadline_slack_min,
             reference_km=reference_km,
         )
-        summary["weights"] = _weights_dict(weights)
+        summary["weights"] = asdict(weights)
         scored.append((_rank(summary, weights), weights, summary))
-    scored.sort(key=lambda item: item[0])
-    winner = scored[0][1]
+    winner = min(scored, key=lambda item: item[0])[1]
     for _rank_key, weights, summary in scored:
         summary["chosen"] = weights is winner
-    ordered = []
-    by_key = {_weight_key(weights): summary for _rank_key, weights, summary in scored}
-    for weights, _runs in grouped_runs:
-        ordered.append(by_key[_weight_key(weights)])
-    return winner, tuple(ordered)
+    return winner, tuple(summary for _, _, summary in scored)
 
 
 def run_grid(
@@ -196,17 +181,22 @@ def run_grid(
         for name in selected:
             configuration = by_name[name]
             allow_pairs = _allow_pairs(name)
-            observed = _ObservedDispatcher(configuration.dispatcher, allow_pairs=allow_pairs)
-            result = simulate(configuration.scenario, observed)
+            result = simulate(configuration.scenario, configuration.dispatcher)
+            ready_counts = [tick.ready_count for tick in result.decision_timings]
+            candidate_counts = None
+            if allow_pairs is not None:
+                candidate_counts = [
+                    route_candidate_count(count, allow_pairs=allow_pairs)
+                    for count in ready_counts
+                ]
             decisions = None
             if isinstance(configuration.dispatcher, CpSatDispatcher):
                 decisions = tuple(configuration.dispatcher.decisions)
-            candidate_counts = None if allow_pairs is None else observed.candidate_counts
             metrics = experiment_metrics(
                 scenario=configuration.scenario,
                 result=result,
                 horizon_min=grid.horizon_min,
-                ready_counts=observed.ready_counts,
+                ready_counts=ready_counts,
                 candidate_counts=candidate_counts,
                 decisions=decisions,
             )
@@ -217,7 +207,7 @@ def run_grid(
                     "intensity_per_hour": case.level.intensity_per_hour,
                     "seed": case.seed,
                     "configuration": name,
-                    "weights": _weights_dict(weights),
+                    "weights": asdict(weights),
                     "time_limit_sec": None if math.isinf(limit) else limit,
                     **metrics,
                 }
@@ -384,7 +374,7 @@ def run_experiment(
         main_path,
         {
             "schema": "courier-batching-main-v1",
-            "weights": _weights_dict(chosen),
+            "weights": asdict(chosen),
             "time_limit_sec": DEFAULT_TIME_LIMIT_SEC,
             "seeds": list(main.seeds),
             "case_count": len(main.levels) * len(main.seeds),
@@ -392,10 +382,10 @@ def run_experiment(
             "runs": list(main_runs),
         },
     )
-    _write_json(weights_path, _weights_dict(chosen))
+    _write_json(weights_path, asdict(chosen))
     chosen_summary = next(row for row in table if row["chosen"])
     return {
-        "chosen_weights": _weights_dict(chosen),
+        "chosen_weights": asdict(chosen),
         "score": chosen_summary["score"],
         "pilot_path": str(pilot_path),
         "main_path": str(main_path),
@@ -428,25 +418,6 @@ def main(argv: Sequence[str] | None = None) -> None:
     print(f"pilot: {written['pilot_path']}")
     print(f"main: {written['main_path']}")
     print(f"weights: {written['weights_path']}")
-
-
-class _ObservedDispatcher:
-    """Count the ready queue, and route candidates when the solver builds them."""
-
-    def __init__(self, dispatcher, *, allow_pairs: bool | None) -> None:
-        self.dispatcher = dispatcher
-        self.allow_pairs = allow_pairs
-        self.ready_counts: list[int] = []
-        self.candidate_counts: list[int] = []
-
-    def __call__(self, view: DispatchView):
-        ready = len(view.ready_orders)
-        self.ready_counts.append(ready)
-        if self.allow_pairs is not None:
-            self.candidate_counts.append(
-                route_candidate_count(ready, allow_pairs=self.allow_pairs)
-            )
-        return self.dispatcher(view)
 
 
 def _score_runs(
@@ -560,15 +531,6 @@ def _weight_key(weights: CostWeights) -> tuple[int, int, int, int]:
         weights.waiting_age,
         weights.deadline_pressure,
     )
-
-
-def _weights_dict(weights: CostWeights) -> dict[str, int]:
-    return {
-        "distance": weights.distance,
-        "lateness": weights.lateness,
-        "waiting_age": weights.waiting_age,
-        "deadline_pressure": weights.deadline_pressure,
-    }
 
 
 def _write_json(path: Path, payload: dict) -> None:

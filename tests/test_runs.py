@@ -215,13 +215,11 @@ def test_run_grid_shares_one_scenario_and_matches_cp_sat_candidate_counts(monkey
     def spy(scenario, dispatcher, **kwargs):
         seen.append(scenario)
         result = real(scenario, dispatcher, **kwargs)
-        inner = dispatcher.dispatcher
-        if isinstance(inner, CpSatDispatcher):
-            logged = [decision.candidate_count for decision in inner.decisions]
-            assert dispatcher.candidate_counts == logged
+        if isinstance(dispatcher, CpSatDispatcher):
+            logged = [decision.candidate_count for decision in dispatcher.decisions]
             assert logged == [
-                route_candidate_count(ready, allow_pairs=inner._allow_pairs)
-                for ready in dispatcher.ready_counts
+                route_candidate_count(tick.ready_count, allow_pairs=dispatcher._allow_pairs)
+                for tick in result.decision_timings
             ]
         return result
 
@@ -336,5 +334,3 @@ def _tiny_grid(seed: int) -> LoadGrid:
         speed_km_per_min=0.5,
         deadline_slack_min=30.0,
     )
-
-

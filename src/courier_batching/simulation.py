@@ -102,6 +102,7 @@ class DecisionTiming:
 
     time_min: float
     computation_sec: float
+    ready_count: int = 0
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -198,7 +199,13 @@ def simulate(
             started = monotonic()
             decision = dispatcher(view)
             elapsed = monotonic() - started
-            timings.append(DecisionTiming(time_min=time_min, computation_sec=elapsed))
+            timings.append(
+                DecisionTiming(
+                    time_min=time_min,
+                    computation_sec=elapsed,
+                    ready_count=len(ready_orders),
+                )
+            )
             assignments = _validate_decision(decision)
             _commit_assignments(
                 assignments,

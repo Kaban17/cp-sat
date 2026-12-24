@@ -4,3 +4,4 @@ __pycache__/
 .pytest_cache/
 .DS_Store
 /docs/plans/2026-12-21-courier-batching.md
+/results/experiment/
