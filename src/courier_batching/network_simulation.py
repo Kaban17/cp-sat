@@ -1,0 +1,145 @@
+"""Minute-by-minute execution of committed trips on a store network.
+
+The dispatcher sees only currently ready, unassigned orders. Its decisions are
+validated together, then committed through their final store arrival. The time
+limit bounds dispatch decisions, not travel already committed.
+"""
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+from collections.abc import Callable, Sequence
+
+from courier_batching.network import StoreNetwork, validate_pickup_stores
+from courier_batching.scenario import Order, _as_int
+from courier_batching.simulation import SimulationError
+from courier_batching.spatial_demand import SpatialDemand
+
+
+@dataclass(frozen=True, kw_only=True)
+class NetworkAction:
+    courier_id: int
+    pickup_store_id: int
+    destination_store_id: int
+    order_ids: tuple[int, ...] = ()
+
+    def __post_init__(self):
+        for name in ('courier_id', 'pickup_store_id', 'destination_store_id'):
+            object.__setattr__(self, name, _as_int(name, getattr(self, name)))
+        if isinstance(self.order_ids, (str, bytes)) or not isinstance(self.order_ids, Sequence):
+            raise TypeError('order_ids must be a sequence')
+        ids = tuple(_as_int('order_id', i) for i in self.order_ids)
+        if len(ids) > 2 or len(set(ids)) != len(ids):
+            raise ValueError('a trip may visit at most two distinct orders')
+        object.__setattr__(self, 'order_ids', ids)
+
+
+@dataclass(frozen=True)
+class NetworkView:
+    time_min: int
+    ready_orders: tuple[Order, ...]
+    pickup_store_ids: tuple[tuple[int, ...], ...]
+    idle_couriers: tuple[tuple[int, int], ...]
+
+
+@dataclass(frozen=True)
+class Leg:
+    origin: tuple[str, int]
+    destination: tuple[str, int]
+    depart_min: float
+    arrival_min: float
+    empty: bool
+
+
+@dataclass(frozen=True)
+class NetworkTrip:
+    courier_id: int
+    legs: tuple[Leg, ...]
+    order_ids: tuple[int, ...]
+    destination_store_id: int
+
+
+@dataclass(frozen=True)
+class NetworkResult:
+    trips: tuple[NetworkTrip, ...]
+    final_locations: tuple[tuple[int, int], ...]
+    end_min: int
+
+
+def simulate_network(network: StoreNetwork, demand: SpatialDemand,
+                     dispatcher: Callable[[NetworkView], Sequence[NetworkAction]], *,
+                     max_time_min: int = 10000) -> NetworkResult:
+    """Run until all orders are assigned and all committed trips have arrived.
+
+    Empty actions relocate between distinct stores. The dispatcher is called
+    every tick while work remains, including when the ready queue is empty.
+    """
+    if not isinstance(network, StoreNetwork) or not isinstance(demand, SpatialDemand):
+        raise TypeError('network and demand must be StoreNetwork and SpatialDemand')
+    limit = _as_int('max_time_min', max_time_min)
+    if limit < 0:
+        raise ValueError('max_time_min must be nonnegative')
+    pickups = validate_pickup_stores(network, demand.orders, demand.pickup_store_ids)
+    orders = {o.order_id: o for o in demand.orders}
+    eligible = dict(zip(orders, pickups, strict=True))
+    stores = {s.store_id: s for s in network.stores}
+    idle = {c.courier_id: c.start_store_id for c in network.couriers}
+    busy: dict[int, tuple[float, int]] = {}
+    remaining = set(orders)
+    trips: list[NetworkTrip] = []
+    tick = 0
+    while remaining or busy:
+        for courier, (arrival, dest) in tuple(busy.items()):
+            if arrival <= tick:
+                idle[courier] = dest
+                del busy[courier]
+        if not remaining and not busy:
+            break
+        if tick > limit and remaining:
+            raise SimulationError('orders remain unassigned after the dispatch time limit')
+        ready = tuple(sorted((orders[i] for i in remaining if orders[i].ready_min <= tick),
+                             key=lambda o: (o.ready_min, o.order_id)))
+        # Once all orders are assigned, only finish already committed travel.
+        actions = tuple(dispatcher(NetworkView(tick, ready, tuple(eligible[o.order_id] for o in ready),
+                                               tuple(sorted(idle.items()))))) if remaining else ()
+        used_couriers: set[int] = set()
+        used_orders: set[int] = set()
+        for action in actions:
+            if not isinstance(action, NetworkAction):
+                raise TypeError('dispatcher must return NetworkAction values')
+            c, origin, dest = action.courier_id, action.pickup_store_id, action.destination_store_id
+            if c in used_couriers or c not in idle or idle[c] != origin:
+                raise ValueError('courier is unavailable or at a different store')
+            if origin not in stores or dest not in stores:
+                raise ValueError('unknown store')
+            if not action.order_ids and origin == dest:
+                raise ValueError('empty relocation must change stores')
+            for i in action.order_ids:
+                if i in used_orders or i not in remaining or orders[i].ready_min > tick or origin not in eligible[i]:
+                    raise ValueError('order is unavailable or ineligible at pickup')
+                used_orders.add(i)
+            used_couriers.add(c)
+        for action in actions:
+            current = stores[action.pickup_store_id]
+            origin = ('store', action.pickup_store_id)
+            t = float(tick)
+            legs = []
+            for i in action.order_ids:
+                target = orders[i]
+                arrival = t + math.hypot(current.x_km-target.x_km, current.y_km-target.y_km) / network.speed_km_per_min
+                legs.append(Leg(origin, ('order', i), t, arrival, False))
+                current, origin, t = target, ('order', i), arrival
+            target = stores[action.destination_store_id]
+            arrival = t + math.hypot(current.x_km-target.x_km, current.y_km-target.y_km) / network.speed_km_per_min
+            legs.append(Leg(origin, ('store', action.destination_store_id), t, arrival, True))
+            trips.append(NetworkTrip(action.courier_id, tuple(legs), action.order_ids, action.destination_store_id))
+            del idle[action.courier_id]
+            busy[action.courier_id] = (arrival, action.destination_store_id)
+        remaining.difference_update(used_orders)
+        for courier, (arrival, dest) in tuple(busy.items()):
+            if arrival <= tick:
+                idle[courier] = dest
+                del busy[courier]
+        if remaining or busy:
+            tick += 1
+    return NetworkResult(tuple(trips), tuple(sorted(idle.items())), tick)
