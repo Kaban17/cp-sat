@@ -185,6 +185,70 @@ input[type="range"] {
   border-radius: 50%;
 }
 
+.swatch.overdue {
+  background: #8c2f1b;
+  border-radius: 50%;
+}
+
+.swatch.selected {
+  background: transparent;
+  border: 2px solid #8a5a00;
+  border-radius: 50%;
+}
+
+.inspector {
+  display: grid;
+  grid-template-columns: minmax(6.2rem, auto) minmax(0, 1fr);
+  gap: 0.3rem 0.75rem;
+  align-items: start;
+  margin-top: 0.45rem;
+}
+
+.order-summary {
+  margin: 0;
+  font-size: 0.78rem;
+}
+
+.order-compare {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.3rem;
+  margin: 0.28rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.order-compare[hidden] { display: none; }
+
+.compare-card {
+  min-width: 0;
+  padding: 0.22rem 0.38rem 0.28rem;
+  background: #fffdf8;
+  border: 1px solid #e3dacd;
+  border-left: 3px solid var(--strategy);
+  border-radius: 4px;
+}
+
+.compare-card h3 {
+  margin: 0;
+  font-size: 0.68rem;
+  font-weight: 650;
+}
+
+.compare-card p {
+  margin: 0.05rem 0 0;
+  font-size: 0.74rem;
+  line-height: 1.3;
+}
+
+.compare-times {
+  color: var(--muted);
+  font-size: 0.7rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.compare-card.overdue .compare-status { color: #8c2f1b; }
+
 .swatch.courier {
   background: #fffdf8;
   border: 2px solid #243027;
@@ -241,8 +305,9 @@ input[type="range"] {
 .map canvas {
   display: block;
   width: 100%;
-  height: clamp(210px, calc(50dvh - 135px), 510px);
+  height: clamp(200px, calc(50dvh - 196px), 480px);
   background: var(--map);
+  touch-action: manipulation;
 }
 
 .error {
@@ -266,11 +331,16 @@ input[type="range"] {
   line-height: 1.45;
 }
 
+@media (max-width: 720px) {
+  .inspector { grid-template-columns: 1fr; }
+  .order-compare { grid-template-columns: 1fr 1fr; }
+}
+
 @media (max-width: 520px) {
   .maps { grid-template-columns: 1fr; }
   .map canvas { height: auto; aspect-ratio: 1; }
   .seek-line { display: grid; grid-template-columns: auto 1fr auto; }
   #seek { grid-row: 1; grid-column: 1 / -1; width: 100%; }
   .seek-line .clock { text-align: center; min-width: 0; }
-
+  .order-compare { grid-template-columns: 1fr; }
 }

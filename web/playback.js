@@ -6,7 +6,9 @@
  * Queue membership and courier positions follow courier_batching.replay:
  * an order is waiting while ready_min <= t < depart_min, and a courier rides
  * the straight legs of the latest trip that contains t. Seeking only changes
- * the clock. Every frame is derived from the case and that clock.
+ * the clock. Every frame is derived from the case, the clock, and the selected
+ * order. An order that is not ready yet contributes no location, deadline, or
+ * delivery time. A new stream clears the selection.
  */
 (function (root, factory) {
   const api = factory();
@@ -344,17 +346,136 @@
         return;
       }
       const points = [{ x: model.store.x, y: model.store.y }];
-      trip.stops.forEach(function (stop) {
+      const stops = trip.stops.map(function (stop, index) {
         const order = model.ordersById.get(stop.orderId);
         points.push({ x: order.x, y: order.y });
+        return {
+          orderId: stop.orderId,
+          x: order.x,
+          y: order.y,
+          sequence: index + 1,
+        };
       });
       points.push({ x: model.store.x, y: model.store.y });
-      routes.push({ courierId: courierId, points: points });
+      routes.push({ courierId: courierId, points: points, stops: stops });
     });
     return routes;
   }
 
-  function panelAt(model, spec, timeMin) {
+  function strategyView(model, spec, order, timeMin) {
+    const log = strategyLog(model, spec.id);
+    const arrival = log.arrival.get(order.id);
+    const depart = log.depart.get(order.id);
+    const delivered = timeMin >= arrival;
+    const overdue = !delivered && timeMin > order.deadlineMin;
+    let phase = "enroute";
+    if (delivered) {
+      phase = "delivered";
+    } else if (timeMin < depart) {
+      phase = "waiting";
+    }
+    let courierId = null;
+    let stopIndex = null;
+    let stopCount = null;
+    if (phase === "enroute") {
+      const trip = log.tripByOrder.get(order.id);
+      courierId = trip.courierId;
+      stopCount = trip.stops.length;
+      stopIndex =
+        trip.stops.findIndex(function (stop) {
+          return stop.orderId === order.id;
+        }) + 1;
+    }
+    let status = "Waiting";
+    if (phase === "delivered") {
+      status = arrival > order.deadlineMin ? "Delivered late" : "Delivered";
+    } else if (phase === "waiting") {
+      status = overdue ? "Waiting, overdue" : "Waiting";
+    } else {
+      status = "Courier " + courierId + ", stop " + stopIndex + " of " + stopCount;
+      if (overdue) {
+        status += ", overdue";
+      }
+    }
+    return {
+      id: spec.id,
+      title: spec.title,
+      status: status,
+      phase: phase,
+      overdue: overdue,
+      delivered: delivered,
+      waitingMin: (delivered ? arrival : timeMin) - order.readyMin,
+      deliveryMin: delivered ? arrival : null,
+      courierId: courierId,
+      stopIndex: stopIndex,
+      stopCount: stopCount,
+    };
+  }
+
+  function orderInspection(model, orderId, timeMin) {
+    const id = asInt("order_id", orderId);
+    const order = model.ordersById.get(id);
+    if (!order) {
+      throw new Error("unknown order " + id);
+    }
+    const time = clampTime(timeMin, latestReturnMin(model));
+    if (time < order.readyMin) {
+      return { id: id, ready: false };
+    }
+    return {
+      id: id,
+      ready: true,
+      x: order.x,
+      y: order.y,
+      readyMin: order.readyMin,
+      deadlineMin: order.deadlineMin,
+      strategies: STRATEGIES.map(function (spec) {
+        return strategyView(model, spec, order, time);
+      }),
+    };
+  }
+
+  function readyOrderIds(model, timeMin) {
+    const time = clampTime(timeMin, latestReturnMin(model));
+    const ids = [];
+    model.orders.forEach(function (order) {
+      if (order.readyMin <= time) {
+        ids.push(order.id);
+      }
+    });
+    ids.sort(function (left, right) {
+      return left - right;
+    });
+    return ids;
+  }
+
+  function selectionMarker(model, spec, orderId, timeMin) {
+    if (orderId === null || orderId === undefined) {
+      return null;
+    }
+    const info = orderInspection(model, orderId, timeMin);
+    if (!info.ready) {
+      return null;
+    }
+    for (let index = 0; index < info.strategies.length; index += 1) {
+      const view = info.strategies[index];
+      if (view.id === spec.id) {
+        return {
+          id: info.id,
+          x: info.x,
+          y: info.y,
+          state: view.phase,
+          overdue: view.overdue,
+          delivered: view.delivered,
+          courierId: view.courierId,
+          stopIndex: view.stopIndex,
+        };
+      }
+    }
+    return null;
+  }
+
+  function panelAt(model, spec, timeMin, selectedOrderId) {
     const log = strategyLog(model, spec.id);
     const positions = courierPositions(model, spec.id, timeMin);
     const couriers = model.courierIds.map(function (courierId) {
@@ -365,14 +486,15 @@
     model.orders.forEach(function (order) {
       const arrival = log.arrival.get(order.id);
       if (order.readyMin <= timeMin && timeMin < arrival) {
-        const waiting = timeMin < log.depart.get(order.id);
-        const trip = waiting ? null : log.tripByOrder.get(order.id);
+        const view = strategyView(model, spec, order, timeMin);
         orders.push({
           id: order.id,
           x: order.x,
           y: order.y,
-          state: waiting ? "waiting" : "enroute",
-          courierId: trip ? trip.courierId : null,
+          state: view.phase === "waiting" ? "waiting" : "enroute",
+          overdue: view.overdue,
+          courierId: view.courierId,
+          stopIndex: view.stopIndex,
         });
       }
     });
@@ -387,6 +509,7 @@
       couriers: couriers,
       routes: activeRoutes(model, spec.id, timeMin),
       orders: orders,
+      selection: selectionMarker(model, spec, selectedOrderId, timeMin),
     };
   }
 
@@ -417,14 +540,27 @@
     return time;
   }
 
-  function frameAt(model, timeMin) {
+  function frameAt(model, timeMin, selectedOrderId) {
     const endMin = latestReturnMin(model);
     const time = clampTime(timeMin, endMin);
+    const selected = selectedOrderId === undefined ? null : selectedOrderId;
     return {
       timeMin: time,
       panels: STRATEGIES.map(function (spec) {
-        return panelAt(model, spec, time);
+        return panelAt(model, spec, time, selected);
       }),
+    };
+  }
+
+  function playbackState(model, endMin, timeMin, speed, playing, frame, selectedOrderId) {
+    return {
+      model: model,
+      endMin: endMin,
+      timeMin: timeMin,
+      speed: speed,
+      playing: playing,
+      frame: frame,
+      selectedOrderId: selectedOrderId,
     };
   }
 
@@ -485,14 +621,7 @@
   function createPlayback(model) {
     const endMin = latestReturnMin(model);
     const timeMin = openingTime(model);
-    return {
-      model: model,
-      endMin: endMin,
-      timeMin: timeMin,
-      speed: 1,
-      playing: false,
-      frame: frameAt(model, timeMin),
-    };
+    return playbackState(model, endMin, timeMin, 1, false, frameAt(model, timeMin, null), null);
   }
 
   function seekState(state, timeMin) {
@@ -501,14 +630,15 @@
     if (time === state.timeMin && playing === state.playing) {
       return state;
     }
-    return {
-      model: state.model,
-      endMin: state.endMin,
-      timeMin: time,
-      speed: state.speed,
-      playing: playing,
-      frame: frameAt(state.model, time),
-    };
+    return playbackState(
+      state.model,
+      state.endMin,
+      time,
+      state.speed,
+      playing,
+      frameAt(state.model, time, state.selectedOrderId),
+      state.selectedOrderId,
+    );
   }
 
   function reduce(state, action) {
@@ -523,53 +653,57 @@
     }
     if (action.type === "play") {
       if (state.timeMin >= state.endMin) {
-        return {
-          model: state.model,
-          endMin: state.endMin,
-          timeMin: 0,
-          speed: state.speed,
-          playing: true,
-          frame: frameAt(state.model, 0),
-        };
+        return playbackState(
+          state.model,
+          state.endMin,
+          0,
+          state.speed,
+          true,
+          frameAt(state.model, 0, state.selectedOrderId),
+          state.selectedOrderId,
+        );
       }
       if (state.playing) {
         return state;
       }
-      return {
-        model: state.model,
-        endMin: state.endMin,
-        timeMin: state.timeMin,
-        speed: state.speed,
-        playing: true,
-        frame: state.frame,
-      };
+      return playbackState(
+        state.model,
+        state.endMin,
+        state.timeMin,
+        state.speed,
+        true,
+        state.frame,
+        state.selectedOrderId,
+      );
     }
     if (action.type === "pause") {
       if (!state.playing) {
         return state;
       }
-      return {
-        model: state.model,
-        endMin: state.endMin,
-        timeMin: state.timeMin,
-        speed: state.speed,
-        playing: false,
-        frame: state.frame,
-      };
+      return playbackState(
+        state.model,
+        state.endMin,
+        state.timeMin,
+        state.speed,
+        false,
+        state.frame,
+        state.selectedOrderId,
+      );
     }
     if (action.type === "speed") {
       const speed = asFinite("speed", action.speed);
       if (speed <= 0) {
         throw new Error("speed must be positive");
       }
-      return {
-        model: state.model,
-        endMin: state.endMin,
-        timeMin: state.timeMin,
-        speed: speed,
-        playing: state.playing,
-        frame: state.frame,
-      };
+      return playbackState(
+        state.model,
+        state.endMin,
+        state.timeMin,
+        speed,
+        state.playing,
+        state.frame,
+        state.selectedOrderId,
+      );
     }
     if (action.type === "tick") {
       if (!state.playing) {
@@ -583,6 +717,41 @@
         return state;
       }
       return seekState(state, state.timeMin + dt * state.speed);
+    }
+    if (action.type === "selectOrder") {
+      if (!Object.prototype.hasOwnProperty.call(action, "orderId")) {
+        throw new Error("missing order");
+      }
+      if (action.orderId === null) {
+        if (state.selectedOrderId === null) {
+          return state;
+        }
+        return playbackState(
+          state.model,
+          state.endMin,
+          state.timeMin,
+          state.speed,
+          state.playing,
+          frameAt(state.model, state.timeMin, null),
+          null,
+        );
+      }
+      const orderId = asInt("order_id", action.orderId);
+      if (!state.model.ordersById.has(orderId)) {
+        throw new Error("unknown order " + orderId);
+      }
+      if (state.selectedOrderId === orderId) {
+        return state;
+      }
+      return playbackState(
+        state.model,
+        state.endMin,
+        state.timeMin,
+        state.speed,
+        state.playing,
+        frameAt(state.model, state.timeMin, orderId),
+        orderId,
+      );
     }
     if (action.type === "replaceCase") {
       if (!action.model) {
@@ -680,6 +849,33 @@
     return clampTime((Number(value) / SLIDER_STEPS) * endMin, endMin);
   }
 
+  function orderAtCanvasPoint(view, canvasWidth, canvasHeight, orders, x, y, radius) {
+    const limit = asFinite("radius", radius);
+    if (limit < 0) {
+      throw new Error("radius must be nonnegative");
+    }
+    const width = asFinite("width", canvasWidth);
+    const height = asFinite("height", canvasHeight);
+    const dx = (width - view.width) / 2;
+    const dy = (height - view.height) / 2;
+    const px = asFinite("x", x);
+    const py = asFinite("y", y);
+    let bestId = null;
+    let bestDist = limit;
+    orders.forEach(function (order) {
+      const ox = view.toX(order.x) + dx;
+      const oy = view.toY(order.y) + dy;
+      const dist = Math.hypot(px - ox, py - oy);
+      const nearer = bestId === null || dist < bestDist - 1e-9;
+      const tie = Math.abs(dist - bestDist) <= 1e-9 && order.id < bestId;
+      if (dist <= bestDist + 1e-9 && (nearer || tie)) {
+        bestId = order.id;
+        bestDist = dist;
+      }
+    });
+    return bestId;
+  }
+
   function levelLabel(level, intensityPerHour) {
     const raw = String(level).replace(/_/g, " ");
     const name = raw.charAt(0).toUpperCase() + raw.slice(1);
@@ -708,6 +904,9 @@
     latestReturnMin: latestReturnMin,
     openingTime: openingTime,
     frameAt: frameAt,
+    orderInspection: orderInspection,
+    readyOrderIds: readyOrderIds,
+    orderAtCanvasPoint: orderAtCanvasPoint,
     createPlayback: createPlayback,
     reduce: reduce,
     mapView: mapView,

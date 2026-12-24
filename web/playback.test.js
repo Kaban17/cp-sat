@@ -496,6 +496,258 @@ test("playback matches the Python replay geometry", { timeout: 120000 }, functio
   }
 });
 
+function decisionModel() {
+  function trip(courierId, departMin, stops, returnMin) {
+    return {
+      courier_id: courierId,
+      depart_min: departMin,
+      return_min: returnMin,
+      stops: stops.map(function (stop) {
+        return { order_id: stop[0], arrival_min: stop[1] };
+      }),
+    };
+  }
+  const queued = {
+    trips: [
+      trip(1, 2, [[2, 5]], 8),
+      trip(2, 2, [[3, 5.2]], 8.4),
+      trip(1, 8, [[1, 12]], 16),
+    ],
+  };
+  const paired = {
+    trips: [
+      trip(1, 2, [[2, 5], [3, 5.2]], 8.4),
+      trip(2, 2, [[1, 6]], 10),
+    ],
+  };
+  return playback.prepareCase({
+    level: "decision",
+    seed: 1,
+    intensity_per_hour: 3,
+    horizon_min: 30,
+    area_half_side_km: 4,
+    speed_km_per_min: 1,
+    darkstore_x_km: 0,
+    darkstore_y_km: 0,
+    courier_ids: [1, 2],
+    orders: [
+      { order_id: 1, x_km: 0, y_km: 4, ready_min: 2, deadline_min: 4 },
+      { order_id: 2, x_km: 3, y_km: 0, ready_min: 2, deadline_min: 30 },
+      { order_id: 3, x_km: 3.2, y_km: 0, ready_min: 2, deadline_min: 40 },
+    ],
+    strategies: {
+      greedy: queued,
+      hungarian: queued,
+      cp_sat_singles: paired,
+      cp_sat_pairs: paired,
+    },
+  });
+}
+
+test("one strategy pairs nearby orders while another queues one", function () {
+  const model = decisionModel();
+  assert.equal(model.orders.length, 3);
+  assert.deepEqual(model.courierIds, [1, 2]);
+  const near = model.ordersById.get(2);
+  const neighbor = model.ordersById.get(3);
+  const far = model.ordersById.get(1);
+  const span = function (left, right) {
+    return Math.hypot(left.x - right.x, left.y - right.y);
+  };
+  assert.ok(span(near, neighbor) < span(far, near));
+  assert.ok(span(near, neighbor) < span(far, neighbor));
+
+  const atThree = playback.frameAt(model, 3);
+  const greedy = atThree.panels[0];
+  const hungarian = atThree.panels[1];
+  const singles = atThree.panels[2];
+  const pairs = atThree.panels[3];
+  assert.deepEqual(greedy.queue, [1]);
+  assert.deepEqual(hungarian.queue, [1]);
+  assert.deepEqual(singles.queue, []);
+  assert.deepEqual(pairs.queue, []);
+  assert.ok(greedy.routes.every(function (route) {
+    return route.stops.length === 1 && route.stops[0].sequence === 1;
+  }));
+  assert.equal(greedy.routes.some(function (route) {
+    return route.stops[0].orderId === 1;
+  }), false);
+  const pairedRoute = pairs.routes.find(function (route) {
+    return route.stops.length === 2;
+  });
+  assert.deepEqual(pairedRoute.stops.map(function (stop) {
+    return stop.orderId;
+  }), [2, 3]);
+  assert.deepEqual(pairedRoute.stops.map(function (stop) {
+    return stop.sequence;
+  }), [1, 2]);
+  assert.deepEqual(pairedRoute.points.slice(1, 3).map(function (point) {
+    return [point.x, point.y];
+  }), [[3, 0], [3.2, 0]]);
+
+  const waiting = greedy.orders.find(function (order) {
+    return order.id === 1;
+  });
+  assert.equal(waiting.state, "waiting");
+  assert.equal(waiting.overdue, false);
+  const atFive = playback.frameAt(model, 5);
+  const overdue = atFive.panels[0].orders.find(function (order) {
+    return order.id === 1;
+  });
+  assert.equal(overdue.state, "waiting");
+  assert.equal(overdue.overdue, true);
+  const enroute = atFive.panels[3].orders.find(function (order) {
+    return order.id === 1;
+  });
+  assert.equal(enroute.state, "enroute");
+  assert.equal(enroute.overdue, true);
+  assert.equal(enroute.stopIndex, 1);
+  assert.equal(enroute.courierId, 2);
+});
+
+test("selecting an order stays aligned across maps and hides the future", function () {
+  const model = decisionModel();
+  let state = playback.reduce(playback.createPlayback(model), { type: "seek", timeMin: 0 });
+  state = playback.reduce(state, { type: "selectOrder", orderId: 1 });
+  assert.equal(state.selectedOrderId, 1);
+  assert.equal(playback.reduce(state, { type: "selectOrder", orderId: 1 }), state);
+  assert.deepEqual(playback.readyOrderIds(model, 0), []);
+  const early = playback.orderInspection(model, 1, 0);
+  assert.deepEqual(early, { id: 1, ready: false });
+  assert.equal("x" in early, false);
+  assert.equal("deadlineMin" in early, false);
+  assert.equal("strategies" in early, false);
+  assert.ok(state.frame.panels.every(function (panel) {
+    return panel.selection === null && panel.orders.length === 0;
+  }));
+
+  state = playback.reduce(state, { type: "seek", timeMin: 5 });
+  const during = playback.orderInspection(model, 1, state.timeMin);
+  assert.equal(during.deadlineMin, 4);
+  const greedyNow = during.strategies[0];
+  const pairsNow = during.strategies[3];
+  assert.equal(greedyNow.status, "Waiting, overdue");
+  assert.equal(greedyNow.deliveryMin, null);
+  assert.equal(greedyNow.waitingMin, 3);
+  assert.equal(pairsNow.status, "Courier 2, stop 1 of 1, overdue");
+  assert.equal(pairsNow.deliveryMin, null);
+  assert.equal(pairsNow.stopIndex, 1);
+  assert.equal(pairsNow.stopCount, 1);
+  assert.ok(state.frame.panels.every(function (panel) {
+    return panel.selection.id === 1 && panel.selection.x === 0 && panel.selection.y === 4;
+  }));
+
+  state = playback.reduce(state, { type: "seek", timeMin: 6 });
+  const delivered = playback.orderInspection(model, 1, 6).strategies[3];
+  const stillWaiting = playback.orderInspection(model, 1, 6).strategies[0];
+  assert.equal(delivered.status, "Delivered late");
+  assert.equal(delivered.deliveryMin, 6);
+  assert.equal(delivered.waitingMin, 4);
+  assert.equal(stillWaiting.deliveryMin, null);
+  assert.equal(stillWaiting.status, "Waiting, overdue");
+  const pairsPanel = state.frame.panels[3];
+  const greedyPanel = state.frame.panels[0];
+  assert.equal(pairsPanel.selection.delivered, true);
+  assert.equal(pairsPanel.orders.some(function (order) {
+    return order.id === 1;
+  }), false);
+  assert.equal(greedyPanel.selection.delivered, false);
+  assert.equal(greedyPanel.selection.x, pairsPanel.selection.x);
+  assert.equal(greedyPanel.selection.y, pairsPanel.selection.y);
+  assert.ok(state.frame.panels.every(function (panel) {
+    return panel.selection.id === 1;
+  }));
+
+  state = playback.reduce(state, { type: "seek", timeMin: 0 });
+  assert.equal(state.selectedOrderId, 1);
+  assert.deepEqual(playback.orderInspection(model, 1, state.timeMin), { id: 1, ready: false });
+  assert.ok(state.frame.panels.every(function (panel) {
+    return panel.selection === null;
+  }));
+
+  state = playback.reduce(state, { type: "selectOrder", orderId: null });
+  assert.equal(state.selectedOrderId, null);
+  assert.ok(state.frame.panels.every(function (panel) {
+    return panel.selection === null;
+  }));
+  assert.throws(
+    function () {
+      playback.reduce(state, { type: "selectOrder", orderId: 99 });
+    },
+    /unknown order/,
+  );
+
+  const other = playback.prepareCase({
+    level: "other",
+    seed: 2,
+    intensity_per_hour: 1,
+    horizon_min: 10,
+    area_half_side_km: 1,
+    speed_km_per_min: 1,
+    darkstore_x_km: 0,
+    darkstore_y_km: 0,
+    courier_ids: [1],
+    orders: [
+      { order_id: 7, x_km: 1, y_km: 0, ready_min: 0, deadline_min: 5 },
+    ],
+    strategies: {
+      greedy: { trips: [{ courier_id: 1, depart_min: 0, return_min: 2, stops: [{ order_id: 7, arrival_min: 1 }] }] },
+      hungarian: { trips: [{ courier_id: 1, depart_min: 0, return_min: 2, stops: [{ order_id: 7, arrival_min: 1 }] }] },
+      cp_sat_singles: { trips: [{ courier_id: 1, depart_min: 0, return_min: 2, stops: [{ order_id: 7, arrival_min: 1 }] }] },
+      cp_sat_pairs: { trips: [{ courier_id: 1, depart_min: 0, return_min: 2, stops: [{ order_id: 7, arrival_min: 1 }] }] },
+    },
+  });
+  state = playback.reduce(state, { type: "selectOrder", orderId: 1 });
+  const replaced = playback.reduce(state, { type: "replaceCase", model: other });
+  assert.equal(replaced.selectedOrderId, null);
+  assert.equal(replaced.model, other);
+  assert.ok(replaced.frame.panels.every(function (panel) {
+    return panel.selection === null;
+  }));
+  assert.equal(state.selectedOrderId, 1);
+
+  const view = playback.mapView(model, 220, 180);
+  view.width = 220;
+  view.height = 180;
+  const targets = [
+    { id: 3, x: 3.2, y: 0 },
+    { id: 2, x: 3, y: 0 },
+  ];
+  assert.equal(
+    playback.orderAtCanvasPoint(view, 220, 180, targets, view.toX(3), view.toY(0), 12),
+    2,
+  );
+  assert.equal(playback.orderAtCanvasPoint(view, 220, 180, targets, -40, -40, 8), null);
+  const shared = targets[0];
+  assert.equal(
+    playback.orderAtCanvasPoint(
+      view,
+      240,
+      200,
+      targets,
+      view.toX(shared.x) + (240 - 220) / 2,
+      view.toY(shared.y) + (200 - 180) / 2,
+      12,
+    ),
+    3,
+  );
+});
+
+test("the order control is in the page and final metrics are not", function () {
+  const html = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
+  const app = fs.readFileSync(path.join(__dirname, "app.js"), "utf8");
+  const css = fs.readFileSync(path.join(__dirname, "styles.css"), "utf8");
+  assert.match(html, /id="order"/);
+  assert.match(html, /id="order-summary"/);
+  assert.match(html, /id="order-compare"/);
+  assert.match(app, /selectOrder/);
+  assert.match(app, /orderAtCanvasPoint/);
+  assert.match(app, /deliveryMin === null/);
+  assert.match(css, /\.order-compare/);
+  assert.match(css, /max-width: 520px/);
+  assert.doesNotMatch(html + app, /queue length|km per order|late delivery rate/i);
+});
+
 test("a bad schema is rejected", function () {
   assert.throws(
     function () {

@@ -19,12 +19,17 @@
   const forwardButton = document.getElementById("forward");
   const seekInput = document.getElementById("seek");
   const clockEl = document.getElementById("clock");
+  const orderSelect = document.getElementById("order");
+  const orderSummary = document.getElementById("order-summary");
+  const orderCompare = document.getElementById("order-compare");
 
   let library = null;
   let session = null;
   let panels = [];
   let lastStamp = null;
   let rafId = 0;
+  let paintedView = null;
+  let orderListKey = null;
 
   function courierColor(courierId, courierIds) {
     const index = courierIds.indexOf(courierId);
@@ -56,6 +61,8 @@
       { className: "swatch store", label: "Dark store" },
       { className: "swatch waiting", label: "Waiting order" },
       { className: "swatch enroute", label: "Order on a trip" },
+      { className: "swatch overdue", label: "Overdue order" },
+      { className: "swatch selected", label: "Selected order" },
     ];
     items.forEach(function (item) {
       legendEl.append(legendItem(item.className, item.label));
@@ -93,6 +100,12 @@
       const canvas = document.createElement("canvas");
       canvas.setAttribute("role", "img");
       canvas.setAttribute("aria-label", spec.title + " map");
+      canvas.addEventListener("click", function (event) {
+        selectFromCanvas(canvas, event);
+      });
+      canvas.addEventListener("pointermove", function (event) {
+        hoverCanvas(canvas, event);
+      });
       section.append(header, canvas);
       mapsEl.append(section);
       return { spec: spec, time: time, canvas: canvas };
@@ -205,9 +218,9 @@
 
   function drawWaiting(ctx, view, order) {
     ctx.save();
-    ctx.fillStyle = "#2c2823";
+    ctx.fillStyle = order.overdue ? "#8c2f1b" : "#2c2823";
     ctx.beginPath();
-    ctx.arc(view.toX(order.x), view.toY(order.y), 3.4, 0, Math.PI * 2);
+    ctx.arc(view.toX(order.x), view.toY(order.y), order.overdue ? 4.2 : 3.4, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
   }
@@ -222,6 +235,53 @@
     ctx.beginPath();
     ctx.arc(x, y, 4.2, 0, Math.PI * 2);
     ctx.fill();
+    ctx.stroke();
+    if (order.overdue) {
+      ctx.strokeStyle = "#8c2f1b";
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(x, y, 6.4, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  function drawStopNumbers(ctx, view, route, color) {
+    ctx.save();
+    ctx.font = "600 10px 'Avenir Next', 'Segoe UI', sans-serif";
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    route.stops.forEach(function (stop) {
+      const x = view.toX(stop.x) + 7;
+      const y = view.toY(stop.y) - 7;
+      const label = String(stop.sequence);
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = "#f3efe6";
+      ctx.strokeText(label, x, y);
+      ctx.fillStyle = color;
+      ctx.fillText(label, x, y);
+    });
+    ctx.restore();
+  }
+
+  function drawSelection(ctx, view, marker) {
+    const x = view.toX(marker.x);
+    const y = view.toY(marker.y);
+    ctx.save();
+    if (marker.delivered) {
+      ctx.fillStyle = "#8a5a00";
+      ctx.beginPath();
+      ctx.arc(x, y, 3.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = "#fffdf8";
+    ctx.beginPath();
+    ctx.arc(x, y, 8, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.strokeStyle = "#8a5a00";
+    ctx.beginPath();
+    ctx.arc(x, y, 10.5, 0, Math.PI * 2);
     ctx.stroke();
     ctx.restore();
   }
@@ -355,7 +415,9 @@
     drawGrid(ctx, placed, width, height);
     drawServiceSquare(ctx, placed, model);
     panel.routes.forEach(function (route) {
-      drawRoute(ctx, placed, route, courierColor(route.courierId, model.courierIds));
+      const color = courierColor(route.courierId, model.courierIds);
+      drawRoute(ctx, placed, route, color);
+      drawStopNumbers(ctx, placed, route, color);
     });
     panel.orders.forEach(function (order) {
       if (order.state === "waiting") {
@@ -369,7 +431,142 @@
     });
     drawStore(ctx, placed, model.store);
     drawCouriers(ctx, placed, panel.couriers, model.courierIds);
+    if (panel.selection) {
+      drawSelection(ctx, placed, panel.selection);
+    }
     drawScaleBar(ctx, placed, width, height);
+  }
+
+  function formatMin(value) {
+    return value.toFixed(1);
+  }
+
+  function hitTargets(panel) {
+    const targets = panel.orders.slice();
+    if (panel.selection && panel.selection.delivered) {
+      targets.push(panel.selection);
+    }
+    return targets;
+  }
+
+  function canvasPoint(canvas, event) {
+    const rect = canvas.getBoundingClientRect();
+    return { x: event.clientX - rect.left, y: event.clientY - rect.top };
+  }
+
+  function orderAtEvent(canvas, event) {
+    if (!session || !paintedView) {
+      return null;
+    }
+    const panel = panels.find(function (item) {
+      return item.canvas === canvas;
+    });
+    if (!panel || !panel.box || !panel.framePanel) {
+      return null;
+    }
+    const point = canvasPoint(canvas, event);
+    return Playback.orderAtCanvasPoint(
+      paintedView,
+      panel.box.width,
+      panel.box.height,
+      hitTargets(panel.framePanel),
+      point.x,
+      point.y,
+      12,
+    );
+  }
+
+  function selectFromCanvas(canvas, event) {
+    const orderId = orderAtEvent(canvas, event);
+    if (orderId === null) {
+      return;
+    }
+    session = Playback.reduce(session, { type: "selectOrder", orderId: orderId });
+    afterControl();
+  }
+
+  function hoverCanvas(canvas, event) {
+    const orderId = orderAtEvent(canvas, event);
+    canvas.style.cursor = orderId === null ? "default" : "pointer";
+  }
+
+  function syncOrderControl() {
+    const ready = Playback.readyOrderIds(session.model, session.timeMin);
+    const selected = session.selectedOrderId;
+    const ids = ready.slice();
+    if (selected !== null && ids.indexOf(selected) < 0) {
+      ids.push(selected);
+      ids.sort(function (left, right) {
+        return left - right;
+      });
+    }
+    const key = ids.join(",");
+    if (orderListKey !== key) {
+      orderListKey = key;
+      fillSelect(
+        orderSelect,
+        [{ value: "", label: "None" }].concat(
+          ids.map(function (id) {
+            return { value: String(id), label: "Order " + id };
+          }),
+        ),
+        selected === null ? "" : String(selected),
+      );
+      return;
+    }
+    const value = selected === null ? "" : String(selected);
+    if (orderSelect.value !== value) {
+      orderSelect.value = value;
+    }
+  }
+
+  function renderInspector() {
+    syncOrderControl();
+    const selected = session.selectedOrderId;
+    if (selected === null) {
+      orderSummary.textContent = "Select an order on a map or by ID.";
+      orderCompare.hidden = true;
+      orderCompare.replaceChildren();
+      return;
+    }
+    const info = Playback.orderInspection(session.model, selected, session.timeMin);
+    if (!info.ready) {
+      orderSummary.textContent = "Order " + selected + " is not ready.";
+      orderCompare.hidden = true;
+      orderCompare.replaceChildren();
+      return;
+    }
+    orderSummary.textContent =
+      "Order " + selected + " · deadline " + formatMin(info.deadlineMin) + " min";
+    orderCompare.hidden = false;
+    orderCompare.replaceChildren();
+    info.strategies.forEach(function (item) {
+      const card = document.createElement("li");
+      const late = item.status === "Delivered late";
+      card.className = "compare-card" + (item.overdue || late ? " overdue" : "");
+      card.style.setProperty("--strategy", Playback.STRATEGIES.find(function (spec) {
+        return spec.id === item.id;
+      }).color);
+      const title = document.createElement("h3");
+      title.textContent = item.title;
+      const status = document.createElement("p");
+      status.className = "compare-status";
+      status.textContent = item.status;
+      const times = document.createElement("p");
+      times.className = "compare-times";
+      if (item.deliveryMin === null) {
+        times.textContent = "Wait " + formatMin(item.waitingMin) + " min";
+      } else {
+        times.textContent =
+          "Delivered at " +
+          formatMin(item.deliveryMin) +
+          " min · wait " +
+          formatMin(item.waitingMin) +
+          " min";
+      }
+      card.append(title, status, times);
+      orderCompare.append(card);
+    });
   }
 
   function paint() {
@@ -385,16 +582,20 @@
     playButton.setAttribute("aria-pressed", session.playing ? "true" : "false");
     speedSelect.value = String(session.speed);
     metaEl.textContent = metaText(session.model);
+    renderInspector();
     const frame = session.frame;
     const prepared = [];
     panels.forEach(function (panel, index) {
       panel.time.textContent = frame.timeMin.toFixed(1) + " min";
+      panel.framePanel = frame.panels[index];
       const size = prepareCanvas(panel.canvas);
       if (size) {
+        panel.box = { width: size.width, height: size.height };
         prepared.push({ draw: size, panel: frame.panels[index] });
       }
     });
     if (prepared.length !== panels.length) {
+      paintedView = null;
       return;
     }
     const shared = Playback.sharedMapSize(
@@ -405,6 +606,7 @@
     const view = Playback.mapView(session.model, shared.width, shared.height);
     view.width = shared.width;
     view.height = shared.height;
+    paintedView = view;
     prepared.forEach(function (item) {
       drawMap(item.draw, view, session.model, item.panel);
     });
@@ -457,6 +659,7 @@
         return;
       }
       session = Playback.reduce(session, { type: "replaceCase", model });
+      orderListKey = null;
       buildLegend(model.courierIds);
       setStatus("");
       afterControl();
@@ -493,6 +696,13 @@
       session = Playback.reduce(session, {
         type: "seek",
         timeMin: Playback.timeFromSlider(seekInput.value, session.endMin),
+      });
+      afterControl();
+    });
+    orderSelect.addEventListener("change", function () {
+      session = Playback.reduce(session, {
+        type: "selectOrder",
+        orderId: orderSelect.value === "" ? null : Number(orderSelect.value),
       });
       afterControl();
     });
