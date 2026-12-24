@@ -555,12 +555,12 @@
       const times = document.createElement("p");
       times.className = "compare-times";
       if (item.deliveryMin === null) {
-        times.textContent = "Wait " + formatMin(item.waitingMin) + " min";
+        times.textContent = "Queue wait " + formatMin(item.waitingMin) + " min";
       } else {
         times.textContent =
           "Delivered at " +
           formatMin(item.deliveryMin) +
-          " min · wait " +
+          " min · queue wait " +
           formatMin(item.waitingMin) +
           " min";
       }

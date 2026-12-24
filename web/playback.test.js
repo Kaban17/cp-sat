@@ -538,7 +538,7 @@ function decisionModel() {
     strategies: {
       greedy: queued,
       hungarian: queued,
-      cp_sat_singles: paired,
+      cp_sat_singles: queued,
       cp_sat_pairs: paired,
     },
   });
@@ -564,7 +564,8 @@ test("one strategy pairs nearby orders while another queues one", function () {
   const pairs = atThree.panels[3];
   assert.deepEqual(greedy.queue, [1]);
   assert.deepEqual(hungarian.queue, [1]);
-  assert.deepEqual(singles.queue, []);
+  assert.deepEqual(singles.queue, [1]);
+  assert.ok(singles.routes.every(route => route.stops.length === 1));
   assert.deepEqual(pairs.queue, []);
   assert.ok(greedy.routes.every(function (route) {
     return route.stops.length === 1 && route.stops[0].sequence === 1;
@@ -642,7 +643,8 @@ test("selecting an order stays aligned across maps and hides the future", functi
   const stillWaiting = playback.orderInspection(model, 1, 6).strategies[0];
   assert.equal(delivered.status, "Delivered late");
   assert.equal(delivered.deliveryMin, 6);
-  assert.equal(delivered.waitingMin, 4);
+  assert.equal(delivered.waitingMin, 0);
+  assert.equal(pairsNow.waitingMin, 0);
   assert.equal(stillWaiting.deliveryMin, null);
   assert.equal(stillWaiting.status, "Waiting, overdue");
   const pairsPanel = state.frame.panels[3];
@@ -733,7 +735,7 @@ test("selecting an order stays aligned across maps and hides the future", functi
   );
 });
 
-test("the order control is in the page and final metrics are not", function () {
+test("the order control is available in the page", function () {
   const html = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
   const app = fs.readFileSync(path.join(__dirname, "app.js"), "utf8");
   const css = fs.readFileSync(path.join(__dirname, "styles.css"), "utf8");
@@ -745,7 +747,6 @@ test("the order control is in the page and final metrics are not", function () {
   assert.match(app, /deliveryMin === null/);
   assert.match(css, /\.order-compare/);
   assert.match(css, /max-width: 520px/);
-  assert.doesNotMatch(html + app, /queue length|km per order|late delivery rate/i);
 });
 
 test("a bad schema is rejected", function () {

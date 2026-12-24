@@ -404,7 +404,7 @@
       phase: phase,
       overdue: overdue,
       delivered: delivered,
-      waitingMin: (delivered ? arrival : timeMin) - order.readyMin,
+      waitingMin: Math.min(depart, timeMin) - order.readyMin,
       deliveryMin: delivered ? arrival : null,
       courierId: courierId,
       stopIndex: stopIndex,
