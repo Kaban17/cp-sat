@@ -211,7 +211,7 @@ def horizontal_offsets(
         if values is None or len(values) != width:
             raise ValueError(f"{name} must have one value per offered load")
     gap = _neighbor_gap(loads)
-    step = 0.18 * gap
+    step = 0.12 * gap
     rank = {name: index for index, name in enumerate(ordered)}
     offsets = {name: [0.0] * width for name in ordered}
     for index in range(width):
@@ -316,9 +316,11 @@ def plot_metric(
         used[name] = xs
         separated = separated or any(abs(x - load) > 0 for x, load in zip(xs, loads))
         ymax = max(ymax, max(ys, default=0.0))
+        # Keep the curves at their true loads. Only separate overlapping markers.
+        ax.plot(loads, ys, color=_COLORS[name], linestyle=_LINESTYLES[name], linewidth=1.8)
+        ax.plot(xs, ys, color=_COLORS[name], marker=_MARKERS[name], linestyle="none", zorder=3)
         ax.plot(
-            xs,
-            ys,
+            [], [],
             color=_COLORS[name],
             marker=_MARKERS[name],
             linestyle=_LINESTYLES[name],
@@ -329,7 +331,7 @@ def plot_metric(
     xlabel = "Offered load (orders per hour)"
     if separated:
         xlabel += (
-            "\nCoincident series are offset horizontally. "
+            "\nOverlapping markers are offset horizontally. "
             "The vertical position is the measured value."
         )
     ax.set_xlabel(xlabel)
@@ -339,12 +341,13 @@ def plot_metric(
     ys = [float(value) for values in series.values() for value in values]
     ymin = min(ys)
     if ymax == 0:
-        ax.set_ylim(0, 1)
+        ax.set_ylim(-0.05, 1)
     elif ymin >= 0 and (ymax - ymin) < 0.5 * ymax:
         pad = max((ymax - ymin) * 0.25, ymax * 0.05)
         ax.set_ylim(ymin - pad, ymax + pad)
     else:
-        ax.set_ylim(0, ymax * 1.15)
+        ax.set_ylim(-0.05 * ymax, ymax * 1.15)
+        ax.set_yticks([tick for tick in ax.get_yticks() if 0 <= tick <= ymax * 1.15])
     ax.grid(True, axis="y", alpha=0.35)
     ax.legend(frameon=False, loc="upper left", bbox_to_anchor=(1.02, 1.0))
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -476,8 +479,18 @@ def render_report(
         speed_km_per_min=grid.speed_km_per_min,
         courier_count=grid.courier_count,
     )
+    peak = _loads_in_order(differences)[-1]
+    changes = [item.late_change_pp for item in peak]
     sections = [
         "# Courier batching report",
+        "",
+        f"At {_load_text(peak[0].intensity_per_hour)} orders per hour, allowing pairs "
+        f"changed the late delivery rate by {_mean(changes):+.2f} percentage points "
+        f"on average compared with single-order CP-SAT. The individual changes were "
+        + _join_names([f"{change:+.2f}" for change in changes])
+        + " percentage points in seed order.",
+        "",
+        _range_paragraph(differences, finding),
         "",
         _setup_section(grid, base, time_limit_sec, capacity),
         "",
@@ -517,10 +530,7 @@ def render_report(
         "",
         _variability_table(differences),
         "",
-        "## First measured range of consistent savings",
-        "",
-        _range_paragraph(differences, finding),
-        "",
+
         "## Limits",
         "",
         _limits_text(seed_count=len(grid.seeds), horizon_min=grid.horizon_min),
