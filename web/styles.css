@@ -459,6 +459,10 @@ input[type="range"] {
   line-height: 1.45;
 }
 
+@media (max-width: 720px), (max-height: 580px) {
+  .toolbar { position: static; }
+}
+
 @media (max-width: 720px) {
   .inspector { grid-template-columns: 1fr; }
   .order-compare { grid-template-columns: 1fr 1fr; }
