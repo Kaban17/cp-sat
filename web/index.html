@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Courier batching playback</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="banner">
+    <div class="wrap">
+      <h1>Courier batching</h1>
+      <p>Shared clock for greedy, Hungarian, CP-SAT singles, and CP-SAT pairs.</p>
+    </div>
+  </header>
+  <p id="loading" class="loading">Loading replay…</p>
+  <div id="error" class="error" hidden></div>
+  <div id="stage" hidden>
+    <div class="toolbar">
+      <div class="wrap">
+        <form id="controls" autocomplete="off">
+          <div class="controls-line">
+            <label class="field">Load
+              <select id="load"></select>
+            </label>
+            <label class="field">Seed
+              <select id="seed"></select>
+            </label>
+            <button type="button" id="play" aria-pressed="false">Play</button>
+            <label class="field">Speed
+              <select id="speed" title="Simulated minutes per real second">
+                <option value="1">1×</option>
+                <option value="2">2×</option>
+                <option value="5">5×</option>
+                <option value="10">10×</option>
+                <option value="30">30×</option>
+              </select>
+            </label>
+            <p id="meta" class="meta"></p>
+          </div>
+          <div class="seek-line">
+            <button type="button" id="back">−1 min</button>
+            <input id="seek" type="range" min="0" max="100000" step="1" value="0" aria-label="Time">
+            <p id="clock" class="clock">0.0 / 0.0 min</p>
+            <button type="button" id="forward">+1 min</button>
+          </div>
+        </form>
+        <ul id="legend" class="legend"></ul>
+        <p class="note">Orders appear when they are ready and disappear when delivered. Lines are the current trip, including the return. Grid lines are 1 km.</p>
+        <p id="status" class="status" hidden></p>
+      </div>
+    </div>
+    <main class="wrap">
+      <div id="maps" class="maps"></div>
+    </main>
+  </div>
+  <script src="playback.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
