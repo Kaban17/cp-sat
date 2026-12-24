@@ -9,7 +9,6 @@ from courier_batching import (
     LEGACY_STORE_ID,
     Courier,
     Order,
-    Scenario,
     Store,
     StoreNetwork,
     build_replay_case,
@@ -145,7 +144,6 @@ def test_legacy_scenario_keeps_single_store_trip_times():
 
     for scenario in (triangle, offset):
         network = network_from_scenario(scenario)
-        assert scenario.store_network is None
         assert len(network.stores) == 1
         assert network.stores[0].store_id == LEGACY_STORE_ID
         assert network.stores[0].x_km == scenario.darkstore_x_km
@@ -175,15 +173,6 @@ def test_legacy_scenario_keeps_single_store_trip_times():
     assert order_matrix_index(network_from_scenario(offset), offset.orders, 7) == 1
     assert travel_time_matrix_min(triangle)[0, 1] == 6.0
     assert travel_time_matrix_min(triangle)[1, 2] == 10.0
-    explicit = Scenario(
-        darkstore_x_km=triangle.darkstore_x_km,
-        darkstore_y_km=triangle.darkstore_y_km,
-        orders=triangle.orders,
-        courier_count=triangle.courier_count,
-        speed_km_per_min=triangle.speed_km_per_min,
-        store_network=network_from_scenario(triangle),
-    )
-    assert np.array_equal(travel_time_matrix_min(explicit), travel_time_matrix_min(triangle))
 
 
 def test_zero_courier_store_fails_only_orders_that_cannot_be_picked_up_there():
@@ -305,37 +294,17 @@ def test_pilot_fleet_is_three_stores_and_four_couriers_at_the_existing_speed():
 def test_single_store_paths_reject_a_multi_store_network():
     """Solvers, replay and the minute loop do not read the first store only."""
 
-    scenario = make_scenario(
-        darkstore_x_km=0.0,
-        darkstore_y_km=0.0,
-        orders=(Order(order_id=1, x_km=1.0, y_km=0.0, ready_min=0.0, deadline_min=1.0),),
-        courier_count=1,
-        speed_km_per_min=0.5,
-    )
     fleet = pilot_store_network()
-    with pytest.raises(ValueError, match="single dark store"):
-        Scenario(
-            darkstore_x_km=0.0,
-            darkstore_y_km=0.0,
-            orders=(),
-            courier_count=4,
-            speed_km_per_min=0.5,
-            store_network=fleet,
-        )
-    object.__setattr__(scenario, "store_network", fleet)
-    with pytest.raises(ValueError, match="more than one store"):
-        network_from_scenario(scenario)
-    with pytest.raises(ValueError, match="more than one store"):
-        legacy_pickup_store_ids(scenario)
-    with pytest.raises(ValueError, match="more than one store"):
-        distance_matrix_km(scenario)
-    with pytest.raises(ValueError, match="more than one store"):
-        travel_time_matrix_min(scenario)
-    with pytest.raises(ValueError, match="more than one store"):
-        simulate(scenario, lambda _view: ())
-    with pytest.raises(ValueError, match="more than one store"):
-        make_dispatch_costs(scenario)
-    with pytest.raises(ValueError, match="more than one store"):
+    for function in (
+        network_from_scenario,
+        legacy_pickup_store_ids,
+        distance_matrix_km,
+        travel_time_matrix_min,
+        make_dispatch_costs,
+    ):
+        with pytest.raises(TypeError):
+            function(fleet)
+    with pytest.raises(TypeError):
         build_replay_case(
             level="normal",
             seed=1,
@@ -344,10 +313,8 @@ def test_single_store_paths_reject_a_multi_store_network():
             area_half_side_km=1.0,
             deadline_slack_min=1.0,
             deadline_slack_max_min=None,
-            scenario=scenario,
+            scenario=fleet,
             results={},
         )
-    with pytest.raises(TypeError):
-        distance_matrix_km(fleet)
     with pytest.raises(TypeError):
         simulate(fleet, lambda _view: ())

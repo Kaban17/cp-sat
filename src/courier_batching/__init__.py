@@ -56,7 +56,6 @@ from courier_batching.scenario import (
     distance_matrix_km,
     generate_scenario,
     make_scenario,
-    require_single_store_scenario,
     travel_time_matrix_min,
 )
 from courier_batching.simulation import (
@@ -121,7 +120,6 @@ __all__ = [
     "queue_at",
     "record_case",
     "replay_document",
-    "require_single_store_scenario",
     "select_case",
     "simulate",
     "single_trip_capacity_per_hour",

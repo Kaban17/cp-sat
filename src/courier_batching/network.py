@@ -52,12 +52,6 @@ def network_from_scenario(scenario: Scenario) -> StoreNetwork:
 
     if not isinstance(scenario, Scenario):
         raise TypeError("scenario must be a Scenario")
-    if scenario.store_network is not None:
-        if len(scenario.store_network.stores) != 1:
-            raise ValueError(
-                "single-store path cannot use a network with more than one store"
-            )
-        return scenario.store_network
     return StoreNetwork(
         stores=(
             Store(
@@ -225,41 +219,6 @@ def order_matrix_index(
         if order.order_id == number:
             return len(network.stores) + position
     raise ValueError(f"unknown order_id {number}")
-
-
-def assert_scenario_store_network(
-    network: StoreNetwork,
-    *,
-    darkstore_x_km: float,
-    darkstore_y_km: float,
-    courier_count: int,
-    speed_km_per_min: float,
-) -> None:
-    """Accept only the one store a ``Scenario`` already describes.
-
-    Courier ids on that network are 1 through ``courier_count``, in that
-    order, and each courier starts at the only store. Several stores stay on
-    ``StoreNetwork`` so single-store code cannot read the first store and
-    ignore the rest.
-    """
-
-    if not isinstance(network, StoreNetwork):
-        raise TypeError("store_network must be a StoreNetwork or None")
-    if len(network.stores) != 1:
-        raise ValueError(
-            "Scenario keeps a single dark store; build a StoreNetwork for more stores"
-        )
-    store = network.stores[0]
-    if store.x_km != darkstore_x_km or store.y_km != darkstore_y_km:
-        raise ValueError("store coordinates must match the dark store")
-    if network.speed_km_per_min != speed_km_per_min:
-        raise ValueError("store network speed must match speed_km_per_min")
-    expected_ids = tuple(range(1, courier_count + 1))
-    if tuple(courier.courier_id for courier in network.couriers) != expected_ids:
-        raise ValueError("store network couriers must be numbered 1 through courier_count")
-    for courier in network.couriers:
-        if courier.start_store_id != store.store_id:
-            raise ValueError("single-store couriers must start at the dark store")
 
 
 @dataclass(frozen=True, kw_only=True)

@@ -21,13 +21,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 
 from courier_batching.load import CONFIGURATION_NAMES, LoadCase
-from courier_batching.scenario import (
-    Scenario,
-    StreamSpec,
-    _as_finite,
-    _as_int,
-    require_single_store_scenario,
-)
+from courier_batching.scenario import Scenario, StreamSpec, _as_finite, _as_int
 from courier_batching.simulation import SimulationResult
 
 REPLAY_SCHEMA = "courier-batching-replay-v1"
@@ -73,7 +67,8 @@ def build_replay_case(
     known_seed = _as_int("seed", seed)
     if known_seed < 0:
         raise ValueError("seed must be nonnegative")
-    require_single_store_scenario(scenario)
+    if not isinstance(scenario, Scenario):
+        raise TypeError("scenario must be a Scenario")
     strategies = _strategies(results)
     slack_max = (
         None

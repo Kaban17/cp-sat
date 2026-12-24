@@ -27,14 +27,7 @@ from time import monotonic
 
 from numpy import ndarray
 
-from courier_batching.scenario import (
-    Order,
-    Scenario,
-    _as_finite,
-    _as_int,
-    require_single_store_scenario,
-    travel_time_matrix_min,
-)
+from courier_batching.scenario import Order, Scenario, _as_finite, _as_int, travel_time_matrix_min
 
 
 class SimulationError(Exception):
@@ -171,7 +164,8 @@ def simulate(
     Trips already scheduled run through their return to the dark store.
     """
 
-    require_single_store_scenario(scenario)
+    if not isinstance(scenario, Scenario):
+        raise TypeError("scenario must be a Scenario")
     if not callable(dispatcher):
         raise TypeError("dispatcher must be callable")
     travel = travel_time_matrix_min(scenario)

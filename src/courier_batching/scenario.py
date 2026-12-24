@@ -7,8 +7,7 @@ homogeneous Poisson process with a rate in orders per hour.
 A single seed drives numpy.random.default_rng. Each arrival draws an
 exponential interval, then uniform x and y coordinates and, for variable
 deadlines, uniform slack. The arrival horizon is exclusive. Matrix index
-zero represents the dark store. Orders follow in input order. Several stores
-are a ``StoreNetwork``; this module still builds one dark store.
+zero represents the dark store. Orders follow in input order.
 """
 
 from __future__ import annotations
@@ -123,11 +122,7 @@ class StreamSpec:
 
 @dataclass(frozen=True, kw_only=True)
 class Scenario:
-    """One dark store, a sequence of orders and couriers traveling at the same speed.
-
-    ``store_network`` is optional and must be that same single store. A fleet
-    with more than one store is a ``StoreNetwork`` and is rejected here.
-    """
+    """One dark store, a sequence of orders and couriers traveling at the same speed."""
 
     darkstore_x_km: float
     darkstore_y_km: float
@@ -135,7 +130,6 @@ class Scenario:
     courier_count: int
     speed_km_per_min: float
     stream: StreamSpec | None = None
-    store_network: StoreNetwork | None = None
 
     def __post_init__(self) -> None:
         darkstore_x_km = _as_finite("darkstore_x_km", self.darkstore_x_km)
@@ -148,16 +142,6 @@ class Scenario:
             raise ValueError("speed_km_per_min must be positive")
         if self.stream is not None and not isinstance(self.stream, StreamSpec):
             raise TypeError("stream must be a StreamSpec or None")
-        if self.store_network is not None:
-            from courier_batching.network import assert_scenario_store_network
-
-            assert_scenario_store_network(
-                self.store_network,
-                darkstore_x_km=darkstore_x_km,
-                darkstore_y_km=darkstore_y_km,
-                courier_count=courier_count,
-                speed_km_per_min=speed_km_per_min,
-            )
         orders: list[Order] = []
         seen_ids: set[int] = set()
         for order in self.orders:
@@ -209,25 +193,11 @@ def generate_scenario(spec: StreamSpec) -> Scenario:
     )
 
 
-def require_single_store_scenario(scenario: Scenario) -> None:
-    """Reject a multi-store fleet on a path that still assumes one dark store."""
-
-    if not isinstance(scenario, Scenario):
-        raise TypeError("scenario must be a Scenario")
-    network = scenario.store_network
-    if network is None:
-        return
-    stores = getattr(network, "stores", ())
-    if len(stores) != 1:
-        raise ValueError(
-            "single-store path cannot use a network with more than one store"
-        )
-
-
 def distance_matrix_km(scenario: Scenario) -> np.ndarray:
     """Return Euclidean distances in kilometers with the dark store at index zero."""
 
-    require_single_store_scenario(scenario)
+    if not isinstance(scenario, Scenario):
+        raise TypeError("scenario must be a Scenario")
     xy_km = _location_xy_km(scenario)
     delta_km = xy_km[:, None, :] - xy_km[None, :, :]
     return np.hypot(delta_km[..., 0], delta_km[..., 1])
@@ -236,7 +206,8 @@ def distance_matrix_km(scenario: Scenario) -> np.ndarray:
 def travel_time_matrix_min(scenario: Scenario) -> np.ndarray:
     """Return travel times in minutes, preserving fractional values."""
 
-    require_single_store_scenario(scenario)
+    if not isinstance(scenario, Scenario):
+        raise TypeError("scenario must be a Scenario")
     return distance_matrix_km(scenario) / scenario.speed_km_per_min
 
 
