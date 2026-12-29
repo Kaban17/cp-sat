@@ -274,13 +274,15 @@ def make_network_dispatch_costs(
         waits = []
         for order in ready:
             single = route((order.order_id,), eligible[order.order_id][0])
+            # Use a direct round trip as the common reference for every return policy.
+            reference_distance = 2 * float(matrix[order_index[order.order_id], store_index[eligible[order.order_id][0]]])
             age = max(0, view.time_min - order.ready_min)
             late = max(0, single.arrivals_min[0] + 1 - order.deadline_min)
             waits.append(
                 round(
                     COST_SCALE
                     * (
-                        weights.distance * single.distance_km * min(1, age)
+                        weights.distance * reference_distance * min(1, age)
                         + weights.lateness * late
                         + weights.waiting_age * age
                         + weights.deadline_pressure * late

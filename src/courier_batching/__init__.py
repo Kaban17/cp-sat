@@ -128,3 +128,5 @@ __all__ = [
     "validate_fixed_return_without_relocation",
     "validate_pickup_stores",
 ]
+
+from courier_batching.network_cp_sat import NetworkCpSatDispatcher, make_network_cp_sat_dispatcher
