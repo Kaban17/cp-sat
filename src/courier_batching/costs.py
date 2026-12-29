@@ -54,6 +54,8 @@ class RouteCandidate:
     arrivals_min: tuple[float, ...]
     lateness_min: tuple[float, ...]
     cost: int
+    pickup_store_id: int | None = None
+    return_store_id: int | None = None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -155,4 +157,87 @@ def make_dispatch_costs(
         )
         return DispatchCosts(candidates=tuple(candidates), waiting_costs=waits)
 
+    return evaluate
+
+
+def make_network_dispatch_costs(network, orders, pickup_store_ids, *, weights=CostWeights(),
+                                pickup_policy='flexible', return_policy='original',
+                                max_pickup_stores=None):
+    """Bind network pricing. Limits apply per order before intersecting pair pickups.
+
+    Nearest ties follow network store order. Waiting penalties use the nearest
+    eligible pickup, regardless of current idle capacity.
+    """
+    from courier_batching.network import StoreNetwork, network_distance_matrix_km, validate_pickup_stores
+    from courier_batching.network_simulation import NetworkView
+
+    if not isinstance(network, StoreNetwork) or not isinstance(weights, CostWeights):
+        raise TypeError('network and weights must be StoreNetwork and CostWeights')
+    orders = tuple(orders)
+    pickups = validate_pickup_stores(network, orders, pickup_store_ids)
+    if pickup_policy not in ('nearest', 'flexible'):
+        raise ValueError('unknown pickup policy')
+    if return_policy not in ('original', 'nearest'):
+        raise ValueError('unknown return policy')
+    if max_pickup_stores is not None and (type(max_pickup_stores) is not int or max_pickup_stores < 1):
+        raise ValueError('max_pickup_stores must be a positive integer')
+    matrix = network_distance_matrix_km(network, orders)
+    store_ids = tuple(s.store_id for s in network.stores)
+    store_index = {s: i for i, s in enumerate(store_ids)}
+    order_index = {o.order_id: len(store_ids) + i for i, o in enumerate(orders)}
+    order_map = {o.order_id: o for o in orders}
+    eligible = {}
+    for order, ids in zip(orders, pickups, strict=True):
+        ranked = sorted(ids, key=lambda s: (matrix[order_index[order.order_id], store_index[s]], store_index[s]))
+        limit = 1 if pickup_policy == 'nearest' else max_pickup_stores
+        eligible[order.order_id] = tuple(ranked[:limit])
+
+    def evaluate(view, *, allow_pairs=True):
+        if not isinstance(view, NetworkView):
+            raise TypeError('view must be a NetworkView')
+        if type(allow_pairs) is not bool:
+            raise TypeError('allow_pairs must be a bool')
+        ready = tuple(view.ready_orders)
+        for order, ids in zip(ready, view.pickup_store_ids, strict=True):
+            if order_map.get(order.order_id) != order or set(ids) != set(pickups[order_index[order.order_id] - len(store_ids)]):
+                raise ValueError('ready order or pickup stores do not match demand')
+        idle_stores = {store for _, store in view.idle_couriers}
+
+        def route(ids, origin):
+            previous = store_index[origin]
+            distance = 0.0
+            clock = float(view.time_min)
+            arrivals = []
+            for order_id in ids:
+                index = order_index[order_id]
+                leg = float(matrix[previous, index])
+                distance += leg
+                clock += leg / network.speed_km_per_min
+                arrivals.append(clock)
+                previous = index
+            destination = origin if return_policy == 'original' else min(store_ids, key=lambda s: (matrix[previous, store_index[s]], store_index[s]))
+            distance += float(matrix[previous, store_index[destination]])
+            late = tuple(max(0, t - order_map[i].deadline_min) for t, i in zip(arrivals, ids, strict=True))
+            return RouteCandidate(order_ids=ids, distance_km=distance, arrivals_min=tuple(arrivals), lateness_min=late,
+                                  cost=round(COST_SCALE * (weights.distance * distance + weights.lateness * sum(late))),
+                                  pickup_store_id=origin, return_store_id=destination)
+
+        candidates = []
+        for origin in store_ids:
+            if origin not in idle_stores:
+                continue
+            available = [o for o in ready if origin in eligible[o.order_id]]
+            candidates.extend(route((o.order_id,), origin) for o in available)
+            if allow_pairs:
+                for i, left in enumerate(available):
+                    for right in available[i + 1:]:
+                        candidates.append(route((left.order_id, right.order_id), origin))
+                        candidates.append(route((right.order_id, left.order_id), origin))
+        waits = []
+        for order in ready:
+            single = route((order.order_id,), eligible[order.order_id][0])
+            age = max(0, view.time_min - order.ready_min)
+            late = max(0, single.arrivals_min[0] + 1 - order.deadline_min)
+            waits.append(round(COST_SCALE * (weights.distance * single.distance_km * min(1, age) + weights.lateness * late + weights.waiting_age * age + weights.deadline_pressure * late)))
+        return DispatchCosts(candidates=tuple(candidates), waiting_costs=tuple(waits))
     return evaluate
