@@ -147,12 +147,29 @@ class RollingHorizonController:
             for s in sorted(self._stores)
         )
         assigned = {i for a in actions for i in a.order_ids}
-        remaining = [(o, p) for o, p in zip(view.ready_orders, view.pickup_store_ids, strict=True) if o.order_id not in assigned]
-        target_view = NetworkView(view.time_min, tuple(o for o, _ in remaining), tuple(p for _, p in remaining), idle)
-        targets = (self.target_estimator(target_view, returns, forecast, self.buckets, self.bucket_min) if self.target_estimator else None)
+        remaining = [
+            (o, p)
+            for o, p in zip(view.ready_orders, view.pickup_store_ids, strict=True)
+            if o.order_id not in assigned
+        ]
+        target_view = NetworkView(
+            view.time_min,
+            tuple(o for o, _ in remaining),
+            tuple(p for _, p in remaining),
+            idle,
+        )
+        targets = (
+            self.target_estimator(
+                target_view, returns, forecast, self.buckets, self.bucket_min
+            )
+            if self.target_estimator
+            else None
+        )
         if targets is not None:
             self.target_log.append((view.time_min, targets))
-        projection = Projection(view.time_min, self.bucket_min, supply, idle, forecast, targets)
+        projection = Projection(
+            view.time_min, self.bucket_min, supply, idle, forecast, targets
+        )
         if self.relocation is None:
             return actions
         moves = tuple(
@@ -172,6 +189,9 @@ def simulate_rolling_horizon(
         network, demand, closing_min=closing_min, **kwargs
     )
     return simulate_network(
-        network, demand, controller, max_time_min=max_time_min,
+        network,
+        demand,
+        controller,
+        max_time_min=max_time_min,
         decision_horizon_min=closing_min,
     )
