@@ -120,6 +120,11 @@ class RollingHorizonController:
                 idle = idle[1:]
                 returns.append((c, float("inf"), dest))
             return actions + tuple(moves)
+        forecast = (
+            self.forecast(view, self.buckets, self.bucket_min)
+            if self.forecast
+            else None
+        )
         if self.relocation is None:
             return actions
         supply = tuple(
@@ -136,11 +141,6 @@ class RollingHorizonController:
                 ),
             )
             for s in sorted(self._stores)
-        )
-        forecast = (
-            self.forecast(view, self.buckets, self.bucket_min)
-            if self.forecast
-            else None
         )
         projection = Projection(view.time_min, self.bucket_min, supply, idle, forecast)
         moves = tuple(
@@ -159,4 +159,7 @@ def simulate_rolling_horizon(
     controller = RollingHorizonController(
         network, demand, closing_min=closing_min, **kwargs
     )
-    return simulate_network(network, demand, controller, max_time_min=max_time_min)
+    return simulate_network(
+        network, demand, controller, max_time_min=max_time_min,
+        decision_horizon_min=closing_min,
+    )

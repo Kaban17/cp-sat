@@ -76,6 +76,7 @@ def simulate_network(
     dispatcher: Callable[[NetworkView], Sequence[NetworkAction]],
     *,
     max_time_min: int = 10000,
+    decision_horizon_min: int = 0,
 ) -> NetworkResult:
     """Run until all orders are assigned and all committed trips have arrived.
 
@@ -89,6 +90,9 @@ def simulate_network(
     limit = _as_int("max_time_min", max_time_min)
     if limit < 0:
         raise ValueError("max_time_min must be nonnegative")
+    horizon = _as_int("decision_horizon_min", decision_horizon_min)
+    if horizon < 0:
+        raise ValueError("decision_horizon_min must be nonnegative")
     pickups = validate_pickup_stores(network, demand.orders, demand.pickup_store_ids)
     orders = {o.order_id: o for o in demand.orders}
     eligible = dict(zip(orders, pickups, strict=True))
@@ -100,12 +104,15 @@ def simulate_network(
     remaining = set(orders)
     trips: list[NetworkTrip] = []
     tick = 0
-    while remaining or busy:
+    while remaining or busy or tick < horizon:
         for courier, (arrival, dest) in tuple(busy.items()):
             if arrival <= tick:
                 idle[courier] = dest
                 del busy[courier]
-        if not remaining and not busy:
+        if not remaining and tick >= horizon:
+            if busy:
+                tick = math.ceil(max(arrival for arrival, _ in busy.values()))
+                continue
             break
         if tick > limit:
             raise SimulationError(
@@ -192,7 +199,7 @@ def simulate_network(
             del idle[action.courier_id]
             busy[action.courier_id] = (arrival, action.destination_store_id)
         remaining.difference_update(used_orders)
-        if remaining:
+        if remaining or tick < horizon:
             tick += 1
         elif busy:
             # No decisions remain. Release all couriers at the last arrival tick.
