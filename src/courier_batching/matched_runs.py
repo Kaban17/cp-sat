@@ -13,6 +13,7 @@ import hashlib
 import json
 import math
 import time
+import statistics
 from collections import Counter
 from dataclasses import asdict
 from pathlib import Path
@@ -52,7 +53,7 @@ def run_one(network, day, policy, pairs, pilots, service_minutes):
         time_bucket_min=5, prior_minutes=30, fallback_rate=.01) if policy == 'E' else None
     flow = MinCostFlowRelocation(network, coverage_reward=1, minimum_benefit=.1) if policy in 'DE' else None
     estimator = FleetTargetEstimator(network, service_minutes=service_minutes, orders_per_trip=1) if flow else None
-    timings, snapshots, forecasts = [], [], []
+    timings, snapshots, forecasts, trip_log = [], [], [], []
     def timed(stage, fn):
         if fn is None:
             return None
@@ -86,9 +87,11 @@ def run_one(network, day, policy, pairs, pilots, service_minutes):
             timings.append({'time_min': view.time_min, 'stage': 'total', 'seconds': time.perf_counter()-start})
     record = {'policy': policy, 'pairing': pairs, 'status': 'failed', 'snapshots': snapshots,
               'timings': timings, 'dispatch_statuses': dispatcher.decisions,
-              'flow_statuses': flow.statuses if flow else [], 'forecast_errors': []}
+              'flow_statuses': flow.statuses if flow else [], 'forecast_errors': [],
+              'trip_log': trip_log}
     try:
-        result = simulate_network(network, day, observe, max_time_min=1000, decision_horizon_min=CLOSING)
+        result = simulate_network(network, day, observe, max_time_min=1000, decision_horizon_min=CLOSING,
+                                  trip_observer=lambda trip: trip_log.append(asdict(trip)))
         if any(d.fallback or d.status_name not in ('OPTIMAL', 'FEASIBLE', 'SKIPPED') for d in dispatcher.decisions):
             raise RuntimeError('dispatch solver failed or used a fallback')
         if flow and any(status not in ('Status.OPTIMAL', 'SKIPPED_NO_TARGETS', 'SKIPPED_NO_SUPPLY') for _, status in flow.statuses):
@@ -103,7 +106,39 @@ def run_one(network, day, policy, pairs, pilots, service_minutes):
                 components[key] += distance
         if not math.isclose(sum(components.values()), total, rel_tol=1e-10, abs_tol=1e-10):
             raise AssertionError('mileage components do not sum to total')
-        record.update(status='completed', mileage_km=components, total_mileage_km=total,
+        order_by_id = {order.order_id: order for order in day.orders}
+        deliveries = {}
+        for trip in result.trips:
+            leg_orders = tuple(leg.destination[1] for leg in trip.legs if leg.destination[0] == 'order')
+            if leg_orders != trip.order_ids:
+                raise ValueError('trip orders do not match delivery legs')
+            for leg in trip.legs:
+                if leg.destination[0] == 'order':
+                    order_id = leg.destination[1]
+                    if order_id not in order_by_id or order_id in deliveries:
+                        raise ValueError('unknown or duplicate delivery')
+                    order = order_by_id[order_id]
+                    if leg.arrival_min < order.ready_min:
+                        raise ValueError('delivery before readiness')
+                    deliveries[order_id] = {'order_id': order_id,
+                        'ready_min': order.ready_min, 'deadline_min': order.deadline_min,
+                        'delivery_min': leg.arrival_min, 'courier_id': trip.courier_id,
+                        'delivery_time_min': leg.arrival_min - order.ready_min,
+                        'late': leg.arrival_min > order.deadline_min}
+        if set(deliveries) != set(order_by_id):
+            raise ValueError('not every order was delivered exactly once')
+        delivery_records = [deliveries[order_id] for order_id in sorted(deliveries)]
+        durations = sorted(d['delivery_time_min'] for d in delivery_records)
+        # Linear interpolation at rank (n-1)*0.95, matching numpy's default.
+        rank = .95 * (len(durations) - 1) if durations else 0
+        lower = math.floor(rank)
+        p95 = (durations[lower] + (rank-lower) *
+               (durations[math.ceil(rank)]-durations[lower])) if durations else None
+        metrics = {'late_fraction': sum(d['late'] for d in delivery_records) / len(durations) if durations else None,
+                   'mean_delivery_min': statistics.mean(durations) if durations else None,
+                   'p95_delivery_min': p95}
+        record.update(status='completed', deliveries=delivery_records, metrics=metrics,
+                      mileage_km=components, total_mileage_km=total,
                       end_min=result.end_min, trips=len(result.trips), orders=len(day.orders))
     except Exception as exc:
         record['error'] = f'{type(exc).__name__}: {exc}'
@@ -114,6 +149,10 @@ def run_one(network, day, policy, pairs, pilots, service_minutes):
                 actual = sum(start <= o.ready_min < end and z == zone for o, z in zip(day.orders, day.zone_ids, strict=True))
                 record['forecast_errors'].append({'time_min': tick, 'zone': zone, 'bucket': i,
                     'predicted': prediction, 'actual': actual, 'error': prediction-actual})
+    record['target_log'] = [{'time_min': tick, **asdict(targets)}
+                            for tick, targets in controller.target_log]
+    record['recovery_moves'] = [{'time_min': tick, **asdict(action)}
+                                for tick, action in controller.recovery_moves]
     record['dispatch_statuses'] = [asdict(x) for x in dispatcher.decisions]
     return record
 

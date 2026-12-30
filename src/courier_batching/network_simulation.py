@@ -77,11 +77,14 @@ def simulate_network(
     *,
     max_time_min: int = 10000,
     decision_horizon_min: int = 0,
+    trip_observer: Callable[[NetworkTrip], None] | None = None,
 ) -> NetworkResult:
     """Run until all orders are assigned and all committed trips have arrived.
 
     Empty actions relocate between distinct stores. The dispatcher is called
     every tick while work remains, including when the ready queue is empty.
+    The optional observer receives each committed trip, including scheduled
+    future legs; it does not imply those legs completed if the run fails.
     """
     if not isinstance(network, StoreNetwork) or not isinstance(demand, SpatialDemand):
         raise TypeError("network and demand must be StoreNetwork and SpatialDemand")
@@ -196,6 +199,8 @@ def simulate_network(
                     action.destination_store_id,
                 )
             )
+            if trip_observer is not None:
+                trip_observer(trips[-1])
             del idle[action.courier_id]
             busy[action.courier_id] = (arrival, action.destination_store_id)
         remaining.difference_update(used_orders)
