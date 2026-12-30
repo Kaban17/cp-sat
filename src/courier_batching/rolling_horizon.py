@@ -19,6 +19,7 @@ class Projection:
     supply: tuple[tuple[int, tuple[int, ...]], ...]
     idle_couriers: tuple[tuple[int, int], ...]
     forecast: object
+    fleet_targets: object = None
 
 
 class RollingHorizonController:
@@ -37,6 +38,7 @@ class RollingHorizonController:
         closing_min,
         forecast=None,
         relocation=None,
+        target_estimator=None,
         dispatcher=None,
         lookahead_min=15,
         bucket_min=5,
@@ -55,6 +57,8 @@ class RollingHorizonController:
         self.closing_min = closing_min
         self.forecast = forecast
         self.relocation = relocation
+        self.target_estimator = target_estimator
+        self.target_log = []
         self.bucket_min = bucket_min
         self.buckets = lookahead_min // bucket_min
         self.dispatcher = dispatcher or NetworkCpSatDispatcher(
@@ -125,7 +129,7 @@ class RollingHorizonController:
             if self.forecast
             else None
         )
-        if self.relocation is None:
+        if self.relocation is None and self.target_estimator is None:
             return actions
         supply = tuple(
             (
@@ -142,7 +146,15 @@ class RollingHorizonController:
             )
             for s in sorted(self._stores)
         )
-        projection = Projection(view.time_min, self.bucket_min, supply, idle, forecast)
+        assigned = {i for a in actions for i in a.order_ids}
+        remaining = [(o, p) for o, p in zip(view.ready_orders, view.pickup_store_ids, strict=True) if o.order_id not in assigned]
+        target_view = NetworkView(view.time_min, tuple(o for o, _ in remaining), tuple(p for _, p in remaining), idle)
+        targets = (self.target_estimator(target_view, returns, forecast, self.buckets, self.bucket_min) if self.target_estimator else None)
+        if targets is not None:
+            self.target_log.append((view.time_min, targets))
+        projection = Projection(view.time_min, self.bucket_min, supply, idle, forecast, targets)
+        if self.relocation is None:
+            return actions
         moves = tuple(
             a
             for departure, a in self.relocation(projection)
