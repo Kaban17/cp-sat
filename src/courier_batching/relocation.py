@@ -27,9 +27,11 @@ class MinCostFlowRelocation:
         self.network = network
         self.reward = round(1000 * coverage_reward)
         self.threshold = round(1000 * minimum_benefit)
+        self.statuses = []
 
     def __call__(self, projection):
         if projection.fleet_targets is None:
+            self.statuses.append((projection.time_min, "SKIPPED_NO_TARGETS"))
             return ()
         stores = {s.store_id: s for s in self.network.stores}
         supply = dict(projection.supply)
@@ -40,6 +42,7 @@ class MinCostFlowRelocation:
             idle[store].append(courier)
         total = sum(v[-1] for v in supply.values()) if n else 0
         if not total:
+            self.statuses.append((projection.time_min, "SKIPPED_NO_SUPPLY"))
             return ()
         solver = min_cost_flow.SimpleMinCostFlow()
         nodes = {
@@ -104,6 +107,7 @@ class MinCostFlowRelocation:
                             moves.append((arc, s, dest))
         solver.set_node_supply(sink, -total)
         status = solver.solve()
+        self.statuses.append((projection.time_min, str(status)))
         if status != solver.OPTIMAL:
             logger.warning("Relocation min-cost flow failed with status %s", status)
             return ()
