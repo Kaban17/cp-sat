@@ -20,7 +20,9 @@ class MinCostFlowRelocation:
     """
 
     def __init__(self, network, *, coverage_reward=1.0, minimum_benefit=0.1):
-        if not all(math.isfinite(x) and x >= 0 for x in (coverage_reward, minimum_benefit)):
+        if not all(
+            math.isfinite(x) and x >= 0 for x in (coverage_reward, minimum_benefit)
+        ):
             raise ValueError("cost parameters must be finite and nonnegative")
         self.network = network
         self.reward = round(1000 * coverage_reward)
@@ -40,8 +42,15 @@ class MinCostFlowRelocation:
         if not total:
             return ()
         solver = min_cost_flow.SimpleMinCostFlow()
-        nodes = {(s, b, side): i for i, (s, b, side) in enumerate(
-            (s, b, side) for b in range(n + 1) for s in sorted(stores) for side in (0, 1))}
+        nodes = {
+            (s, b, side): i
+            for i, (s, b, side) in enumerate(
+                (s, b, side)
+                for b in range(n + 1)
+                for s in sorted(stores)
+                for side in (0, 1)
+            )
+        }
         sink = len(nodes)
         moves = []
         for s in sorted(stores):
@@ -53,21 +62,44 @@ class MinCostFlowRelocation:
                 previous = current
             for b in range(n + 1):
                 a, z = nodes[s, b, 0], nodes[s, b, 1]
-                slots = min(total, max(0, math.ceil(targets.get(s, (0,) * n)[b - 1]))) if b else 0
+                slots = (
+                    min(total, max(0, math.ceil(targets.get(s, (0,) * n)[b - 1])))
+                    if b
+                    else 0
+                )
                 if slots:
-                    solver.add_arc_with_capacity_and_unit_cost(a, z, slots, -self.reward)
+                    solver.add_arc_with_capacity_and_unit_cost(
+                        a, z, slots, -self.reward
+                    )
                 solver.add_arc_with_capacity_and_unit_cost(a, z, total, 0)
                 if b == n:
                     solver.add_arc_with_capacity_and_unit_cost(z, sink, total, 0)
                     continue
-                solver.add_arc_with_capacity_and_unit_cost(z, nodes[s, b + 1, 0], total, 0)
+                solver.add_arc_with_capacity_and_unit_cost(
+                    z, nodes[s, b + 1, 0], total, 0
+                )
                 for dest in sorted(stores):
                     if dest == s:
                         continue
-                    distance = math.hypot(stores[s].x_km - stores[dest].x_km, stores[s].y_km - stores[dest].y_km)
-                    duration = max(1, math.ceil(distance / self.network.speed_km_per_min / projection.bucket_min))
+                    distance = math.hypot(
+                        stores[s].x_km - stores[dest].x_km,
+                        stores[s].y_km - stores[dest].y_km,
+                    )
+                    duration = max(
+                        1,
+                        math.ceil(
+                            distance
+                            / self.network.speed_km_per_min
+                            / projection.bucket_min
+                        ),
+                    )
                     if b + duration <= n:
-                        arc = solver.add_arc_with_capacity_and_unit_cost(z, nodes[dest, b + duration, 0], total, round(distance * 1000) + (self.threshold if b == 0 else 0))
+                        arc = solver.add_arc_with_capacity_and_unit_cost(
+                            z,
+                            nodes[dest, b + duration, 0],
+                            total,
+                            round(distance * 1000) + (self.threshold if b == 0 else 0),
+                        )
                         if b == 0:
                             moves.append((arc, s, dest))
         solver.set_node_supply(sink, -total)
@@ -79,5 +111,14 @@ class MinCostFlowRelocation:
         for arc, origin, dest in moves:
             for _ in range(solver.flow(arc)):
                 courier = idle[origin].pop(0)
-                result.append((projection.time_min, NetworkAction(courier_id=courier, pickup_store_id=origin, destination_store_id=dest)))
+                result.append(
+                    (
+                        projection.time_min,
+                        NetworkAction(
+                            courier_id=courier,
+                            pickup_store_id=origin,
+                            destination_store_id=dest,
+                        ),
+                    )
+                )
         return tuple(result)
