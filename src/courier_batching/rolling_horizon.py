@@ -4,7 +4,11 @@ import math
 from dataclasses import dataclass
 
 from courier_batching.network_cp_sat import NetworkCpSatDispatcher
-from courier_batching.network_simulation import NetworkAction, NetworkView, simulate_network
+from courier_batching.network_simulation import (
+    NetworkAction,
+    NetworkView,
+    simulate_network,
+)
 
 
 @dataclass(frozen=True)
@@ -25,13 +29,28 @@ class RollingHorizonController:
     at the current tick are executed. Neither callback receives future orders.
     """
 
-    def __init__(self, network, demand, *, closing_min, forecast=None,
-                 relocation=None, dispatcher=None, lookahead_min=15, bucket_min=5):
+    def __init__(
+        self,
+        network,
+        demand,
+        *,
+        closing_min,
+        forecast=None,
+        relocation=None,
+        dispatcher=None,
+        lookahead_min=15,
+        bucket_min=5,
+    ):
         if not isinstance(closing_min, int) or closing_min < 0:
-            raise ValueError('closing_min must be a nonnegative integer')
-        if (not isinstance(lookahead_min, int) or not isinstance(bucket_min, int)
-                or bucket_min <= 0 or lookahead_min <= 0 or lookahead_min % bucket_min):
-            raise ValueError('lookahead must be a positive multiple of bucket width')
+            raise ValueError("closing_min must be a nonnegative integer")
+        if (
+            not isinstance(lookahead_min, int)
+            or not isinstance(bucket_min, int)
+            or bucket_min <= 0
+            or lookahead_min <= 0
+            or lookahead_min % bucket_min
+        ):
+            raise ValueError("lookahead must be a positive multiple of bucket width")
         self.network = network
         self.closing_min = closing_min
         self.forecast = forecast
@@ -39,7 +58,8 @@ class RollingHorizonController:
         self.bucket_min = bucket_min
         self.buckets = lookahead_min // bucket_min
         self.dispatcher = dispatcher or NetworkCpSatDispatcher(
-            network, demand.orders, demand.pickup_store_ids)
+            network, demand.orders, demand.pickup_store_ids
+        )
         self.recovery_moves = []
         self._stores = {s.store_id: s for s in network.stores}
 
@@ -54,40 +74,89 @@ class RollingHorizonController:
             arrival = float(view.time_min)
             for order_id in action.order_ids:
                 target = orders[order_id]
-                arrival += math.hypot(pos.x_km-target.x_km, pos.y_km-target.y_km) / self.network.speed_km_per_min
+                arrival += (
+                    math.hypot(pos.x_km - target.x_km, pos.y_km - target.y_km)
+                    / self.network.speed_km_per_min
+                )
                 pos = target
             target = self._stores[action.destination_store_id]
-            arrival += math.hypot(pos.x_km-target.x_km, pos.y_km-target.y_km) / self.network.speed_km_per_min
+            arrival += (
+                math.hypot(pos.x_km - target.x_km, pos.y_km - target.y_km)
+                / self.network.speed_km_per_min
+            )
             returns.append((action.courier_id, arrival, action.destination_store_id))
         if view.time_min >= self.closing_min:
             assigned = {i for a in actions for i in a.order_ids}
-            remaining = [(o, p) for o, p in zip(view.ready_orders, view.pickup_store_ids, strict=True) if o.order_id not in assigned]
+            remaining = [
+                (o, p)
+                for o, p in zip(view.ready_orders, view.pickup_store_ids, strict=True)
+                if o.order_id not in assigned
+            ]
             moves = []
             # Send at most one courier per currently unserved pickup area.
             for _, eligible in remaining:
-                if any(s in eligible for _, s in idle) or any(s in eligible for _, _, s in returns):
+                if any(s in eligible for _, s in idle) or any(
+                    s in eligible for _, _, s in returns
+                ):
                     continue
                 if not idle:
                     break
                 c, origin = idle[0]
-                dest = min(eligible, key=lambda s: (math.hypot(self._stores[origin].x_km-self._stores[s].x_km, self._stores[origin].y_km-self._stores[s].y_km), s))
-                move = NetworkAction(courier_id=c, pickup_store_id=origin, destination_store_id=dest)
+                dest = min(
+                    eligible,
+                    key=lambda s: (
+                        math.hypot(
+                            self._stores[origin].x_km - self._stores[s].x_km,
+                            self._stores[origin].y_km - self._stores[s].y_km,
+                        ),
+                        s,
+                    ),
+                )
+                move = NetworkAction(
+                    courier_id=c, pickup_store_id=origin, destination_store_id=dest
+                )
                 moves.append(move)
                 self.recovery_moves.append((view.time_min, move))
                 idle = idle[1:]
-                returns.append((c, float('inf'), dest))
+                returns.append((c, float("inf"), dest))
             return actions + tuple(moves)
         if self.relocation is None:
             return actions
-        supply = tuple((s, tuple(sum(store == s for _, store in idle) + sum(dest == s and arrival <= view.time_min + (b+1)*self.bucket_min for _, arrival, dest in returns) for b in range(self.buckets))) for s in sorted(self._stores))
-        forecast = self.forecast(view, self.buckets, self.bucket_min) if self.forecast else None
+        supply = tuple(
+            (
+                s,
+                tuple(
+                    sum(store == s for _, store in idle)
+                    + sum(
+                        dest == s
+                        and arrival <= view.time_min + (b + 1) * self.bucket_min
+                        for _, arrival, dest in returns
+                    )
+                    for b in range(self.buckets)
+                ),
+            )
+            for s in sorted(self._stores)
+        )
+        forecast = (
+            self.forecast(view, self.buckets, self.bucket_min)
+            if self.forecast
+            else None
+        )
         projection = Projection(view.time_min, self.bucket_min, supply, idle, forecast)
-        moves = tuple(a for departure, a in self.relocation(projection) if departure == view.time_min)
+        moves = tuple(
+            a
+            for departure, a in self.relocation(projection)
+            if departure == view.time_min
+        )
         if any(a.order_ids for a in moves):
-            raise ValueError('relocation actions must be empty')
+            raise ValueError("relocation actions must be empty")
         return actions + moves
 
 
-def simulate_rolling_horizon(network, demand, *, closing_min, max_time_min=10000, **kwargs):
-    controller = RollingHorizonController(network, demand, closing_min=closing_min, **kwargs)
+def simulate_rolling_horizon(
+    network, demand, *, closing_min, max_time_min=10000, **kwargs
+):
+    controller = RollingHorizonController(
+        network, demand, closing_min=closing_min, **kwargs
+    )
     return simulate_network(network, demand, controller, max_time_min=max_time_min)
