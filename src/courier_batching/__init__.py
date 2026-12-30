@@ -130,3 +130,11 @@ __all__ = [
 ]
 
 from courier_batching.network_cp_sat import NetworkCpSatDispatcher, make_network_cp_sat_dispatcher
+
+from courier_batching.rolling_horizon import (
+    Projection,
+    RollingHorizonController,
+    simulate_rolling_horizon,
+)
+
+__all__ += ["Projection", "RollingHorizonController", "simulate_rolling_horizon"]

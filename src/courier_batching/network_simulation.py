@@ -43,6 +43,7 @@ class NetworkView:
     ready_orders: tuple[Order, ...]
     pickup_store_ids: tuple[tuple[int, ...], ...]
     idle_couriers: tuple[tuple[int, int], ...]
+    scheduled_returns: tuple[tuple[int, float, int], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -123,6 +124,7 @@ def simulate_network(
                     ready,
                     tuple(eligible[o.order_id] for o in ready),
                     tuple(sorted(idle.items())),
+                    tuple(sorted((c, arrival, dest) for c, (arrival, dest) in busy.items())),
                 )
             )
         )
