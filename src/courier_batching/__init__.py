@@ -138,3 +138,7 @@ from courier_batching.rolling_horizon import (
 )
 
 __all__ += ["Projection", "RollingHorizonController", "simulate_rolling_horizon"]
+
+from courier_batching.relocation import MinCostFlowRelocation
+
+__all__ += ["MinCostFlowRelocation"]
